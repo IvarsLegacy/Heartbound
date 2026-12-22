@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; height: 100%; }
+  body { font-family: "Futura Condensed", "Segoe UI", "Segoe UI Symbol", Arial, sans-serif; color: #efe4da; }
+  #shade { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(20,6,12,0.35), rgba(8,2,6,0.72)); }
+  #wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 1.4vw; }
+  .panel {
+    background: linear-gradient(180deg, rgba(28,12,20,0.93), rgba(14,7,12,0.90));
+    border: 1px solid rgba(232,150,170,0.38); border-radius: 8px;
+    box-shadow: 0 0 46px rgba(220,90,130,0.20), inset 0 0 34px rgba(220,110,150,0.07);
+  }
+  #card { width: 22vw; max-height: 74vh; padding: 2.2vh 1.6vw; box-sizing: border-box; overflow: hidden; }
+  #main { width: 36vw; max-height: 74vh; display: flex; flex-direction: column; }
+  #list { overflow: hidden; padding: 0.8vh 0; flex: 1 1 auto; position: relative; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; padding: 0.6vh 1.6vw; font-size: 2.0vh; gap: 1vw; }
+  .row .label { flex: 1 1 auto; }
+  .row .detail { font-size: 1.6vh; color: #c9a7b2; white-space: nowrap; }
+  .header { padding-top: 1.3vh; font-size: 1.4vh; letter-spacing: 0.22em; color: #d98ea6; text-transform: uppercase; }
+  .header:first-child { padding-top: 0.3vh; }
+  .info { color: #a3938e; font-style: italic; font-size: 1.7vh; line-height: 1.35; display: block; }
+  .nav .label::after { content: "  \203A"; color: #b87a8e; }
+  .danger { color: #ee9f9a; }
+  .disabled { color: #7d6d6c; }
+  .chance { font-size: 1.5vh; color: #e8c7a0; padding: 0.1vh 0.5vw; border: 1px solid rgba(232,199,160,0.35); border-radius: 3px; }
+  .chance.lo { color: #e79a92; border-color: rgba(231,154,146,0.35); }
+  .chance.hi { color: #a8e0a4; border-color: rgba(168,224,164,0.35); }
+  .val { font-size: 1.75vh; color: #f3d3a8; white-space: nowrap; }
+  .val .arr { color: #b87a8e; padding: 0 0.3vw; }
+  .sel { background: linear-gradient(90deg, rgba(235,120,160,0.30), rgba(235,120,160,0.05)); color: #fff;
+         box-shadow: inset 3px 0 0 #ff9fbf; }
+  .sel .detail { color: #ffe0ea; }
+  .sel .val .arr { color: #ffc0d4; }
+  #hint { padding: 1.0vh 1.6vw 1.1vh; border-top: 1px solid rgba(232,150,170,0.22); font-size: 1.6vh; color: #cdb3b9; min-height: 4.4vh; line-height: 1.35; }
+  #hint .why { color: #ee9f9a; display: block; margin-top: 0.3vh; }
+  footer { padding: 0.8vh 1.6vw 1.1vh; border-top: 1px solid rgba(232,150,170,0.22); font-size: 1.4vh; color: #9b8a88;
+           display: flex; gap: 1.3vw; flex-wrap: wrap; }
+  footer b { color: #efe4da; font-weight: 600; }
+  #ctitle { font-size: 3.0vh; letter-spacing: 0.06em; color: #ffd7e3; }
+  #csub { font-size: 1.7vh; color: #d9a9b8; margin-top: 0.4vh; }
+  .stage { display: inline-block; margin-top: 0.8vh; font-size: 1.5vh; letter-spacing: 0.15em; text-transform: uppercase; color: #ffb3c9;
+           border: 1px solid rgba(255,179,201,0.4); border-radius: 3px; padding: 0.2vh 0.6vw; }
+  .mood { margin: 1.4vh 0 1.2vh; font-style: italic; color: #e6cfc6; font-size: 1.8vh; line-height: 1.4; }
+  .bar { margin: 0.9vh 0; font-size: 1.5vh; color: #cbb0b6; }
+  .bar .t { display: flex; justify-content: space-between; }
+  .bar .track { height: 0.7vh; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 0.35vh; overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 2px; }
+  .facts { margin-top: 1.4vh; font-size: 1.55vh; color: #c5aeb0; line-height: 1.55; }
+  .facts b { color: #efe4da; font-weight: 600; }
+  .counts { display: flex; flex-wrap: wrap; gap: 0.5vh 1.1vw; margin-top: 1.3vh; font-size: 1.45vh; color: #a69396; }
+  .counts b { color: #f1d6dc; }
+  .big { font-size: 6.5vh; color: #ffc4d6; line-height: 1; margin-top: 1.4vh; }
+  .parts { margin-top: 1.0vh; font-size: 1.5vh; color: #c5aeb0; line-height: 1.6; }
+  .parts .p { display: flex; justify-content: space-between; }
+  .neg { color: #ee9f9a; } .pos { color: #a8e0a4; }
+  .meet { margin-top: 1.6vh; padding: 0.9vh 0.8vw; border: 1px solid rgba(255,179,201,0.35); border-radius: 4px; color: #ffd7e3; font-size: 1.6vh; }
+  /* quick dialogue: small, bottom right, the world stays visible - like Skyrim's own dialogue */
+  body.talk #shade { display: none; }
+  body.talk #wrap { flex-direction: column; align-items: flex-end; justify-content: flex-end; gap: 0.6vh; padding: 0 5vw 12vh 0; box-sizing: border-box; }
+  body.talk #card { width: 26vw; max-height: none; padding: 1.1vh 1.2vw; }
+  body.talk #ctitle { font-size: 2.5vh; }
+  body.talk .stage { margin-top: 0.4vh; font-size: 1.3vh; }
+  body.talk .mood { margin: 0.6vh 0 0.2vh; font-size: 1.6vh; }
+  body.talk #main { width: 26vw; max-height: 44vh; }
+  body.talk .row { font-size: 2.2vh; padding: 0.55vh 1.2vw; }
+  body.talk .chance { font-size: 1.4vh; }
+  body.talk #hint { font-size: 1.45vh; min-height: 0; padding: 0.7vh 1.2vw; }
+  body.talk footer { font-size: 1.3vh; padding: 0.5vh 1.2vw 0.7vh; }
+  body { visibility: hidden; animation: hb-reveal 0s linear 2s forwards; }
+  @keyframes hb-reveal { to { visibility: visible; } }
+</style>
+</head>
+<body>
+<div id="shade"></div>
+<div id="wrap">
+  <div id="card" class="panel"></div>
+  <div id="main" class="panel">
+    <div id="list"></div>
+    <div id="hint"></div>
+    <footer><span><b>&#8593;&#8595;</b> Select</span><span><b>&#8592;&#8594;</b> Value</span><span><b>A</b> / Enter: Choose</span><span><b>B</b> / Esc: Back</span></footer>
+  </div>
+</div>
+<script>
+  var data = null, items = [], cur = -1, top0 = 0;
+  function send(c) { try { window.hbSend(c); } catch (e) {} }
+  function log(m) { try { window.pageLog(String(m)); } catch (e) {} }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function selectable(it) { return it && it.kind !== "header" && it.kind !== "info"; }
+
+  function bar(label, v, color) {
+    return '<div class="bar"><div class="t"><span>' + esc(label) + '</span><span>' + v + '</span></div><div class="track"><div class="fill" style="width:' +
+      Math.max(0, Math.min(100, v)) + '%;background:' + color + '"></div></div></div>';
+  }
+
+  function renderCard(c) {
+    var h = "";
+    if (!c) return "";
+    if (c.type === "person") {
+      h += '<div id="ctitle">' + esc(c.name) + '</div>';
+      h += '<span class="stage">' + esc(c.stage) + '</span>';
+      h += '<div class="mood">' + esc(c.mood) + '</div>';
+      h += bar("Affection", c.aff, "linear-gradient(90deg,#c2406c,#ff8fb3)");
+      h += bar("Trust", c.trust, "linear-gradient(90deg,#6a7fc0,#a8c0ff)");
+      h += bar("Desire", c.desire, "linear-gradient(90deg,#b0405a,#ff6f7f)");
+      if (c.jeal > 0) h += bar("Jealousy", c.jeal, "linear-gradient(90deg,#5d7a2e,#b5d65a)");
+      if (c.fear > 0) h += bar("Fear of you", c.fear, "linear-gradient(90deg,#3d5a80,#a9cdf0)");
+      if (c.content !== undefined) h += bar("Contentment", c.content, "linear-gradient(90deg,#b8862e,#ffd27a)");
+      h += '<div class="facts">';
+      h += 'Nature: <b>' + esc(c.pers) + '</b><br>Likes: <b>' + esc(c.likes) + '</b><br>';
+      h += 'Attraction to you: <b>' + c.attraction + '</b>' + (c.interested ? "" : ' <span class="neg">(not interested)</span>');
+      if (c.poly) h += '<br>Other partners: <b>' + esc(c.poly) + '</b>';
+      if (c.days !== undefined) h += '<br>Together for: <b>' + c.days + (c.days === 1 ? ' day' : ' days') + '</b>';
+      if (c.wish) h += '<br>Wishes for: <b>' + esc(c.wish) + '</b>';
+      h += '</div><div class="counts">';
+      (c.counts || []).forEach(function (p) { if (p[1] > 0) h += '<span>' + esc(p[0]) + ' <b>' + p[1] + '</b></span>'; });
+      h += '</div>';
+    } else if (c.type === "talk") {
+      h += '<div id="ctitle">' + esc(c.name) + '</div>';
+      h += '<span class="stage">' + esc(c.stage) + '</span>';
+      h += '<div class="mood">' + esc(c.mood) + '</div>';
+    } else if (c.type === "player") {
+      h += '<div id="ctitle">' + esc(c.name) + '</div><div id="csub">Your charm</div>';
+      h += '<div class="big">' + c.charm + '</div><div class="parts">';
+      (c.parts || []).forEach(function (p) { h += '<div class="p"><span>' + esc(p[0]) + '</span><span class="' + (p[1] < 0 ? "neg" : "pos") + '">' + (p[1] > 0 ? "+" : "") + p[1] + '</span></div>'; });
+      if (c.mparts && c.mparts.length) {
+        h += '</div><div id="csub" style="margin-top:1.4vh">How fearsome you look</div><div class="big">' + c.menace + '</div><div class="parts">';
+        c.mparts.forEach(function (p) { h += '<div class="p"><span>' + esc(p[0]) + '</span><span>+' + p[1] + '</span></div>'; });
+      }
+      h += '</div>';
+      if (c.partners > 0) h += '<div class="facts">Partners: <b>' + c.partners + '</b></div>';
+      if (c.meeting) h += '<div class="meet">&#9829; Date<br>' + esc(c.meeting) + '</div>';
+    } else {
+      h += '<div id="ctitle">' + esc(c.title) + '</div><div id="csub">' + esc(c.subtitle || "") + '</div>';
+    }
+    return h;
+  }
+
+  function valueText(it) {
+    if (it.kind === "toggle") return it.value ? "On" : "Off";
+    if (it.kind === "choice") return it.options[it.value - it.min] || String(it.value);
+    if (it.kind === "number") {
+      if (it.unit && it.unit.charAt(0) === "/") return (it.value / 10).toFixed(1) + " s";
+      return it.value + (it.unit || "");
+    }
+    return "";
+  }
+
+  function rowHtml(it, i) {
+    var cls = "row " + it.kind + (it.disabled ? " disabled" : "") + (i === cur ? " sel" : "");
+    if (it.kind === "header") return '<div class="row header" data-i="' + i + '">' + esc(it.label) + '</div>';
+    if (it.kind === "info") return '<div class="row info" data-i="' + i + '">' + esc(it.label) + '</div>';
+    var right = "";
+    if (it.kind === "toggle" || it.kind === "choice" || it.kind === "number") right = '<span class="val"><span class="arr">&#9666;</span>' + esc(valueText(it)) + '<span class="arr">&#9656;</span></span>';
+    else if (it.chance >= 0) right = '<span class="chance ' + (it.chance < 35 ? "lo" : it.chance >= 70 ? "hi" : "") + '">' + it.chance + ' %</span>';
+    else if (it.detail) right = '<span class="detail">' + esc(it.detail) + '</span>';
+    else if (it.disabled) right = '<span class="detail">&#8212;</span>';
+    return '<div class="' + cls + '" data-i="' + i + '"><span class="label">' + esc(it.label) + '</span>' + right + '</div>';
+  }
+
+  function draw() {
+    var list = document.getElementById("list");
+    var h = "";
+    for (var i = 0; i < items.length; i++) h += rowHtml(items[i], i);
+    list.innerHTML = h;
+    // keep the cursor visible
+    var el = list.querySelector('[data-i="' + cur + '"]');
+    if (el) {
+      var lh = list.clientHeight, y = el.offsetTop - list.scrollTop;
+      if (y < 0) list.scrollTop = el.offsetTop - 10;
+      else if (y + el.offsetHeight > lh) list.scrollTop = el.offsetTop + el.offsetHeight - lh + 10;
+    }
+    var it = items[cur], hint = document.getElementById("hint");
+    if (it) hint.innerHTML = esc(it.hint || "") + (it.disabled && it.reason ? '<span class="why">' + esc(it.reason) + '</span>' : "");
+    else hint.innerHTML = "";
+  }
+
+  function render(d) {
+    var samePage = data && d.page === data.page;
+    var keep = cur;
+    data = d;
+    items = d.items || [];
+    document.body.classList.toggle("talk", !!(d.card && d.card.type === "talk"));
+    document.getElementById("card").innerHTML = renderCard(d.card);
+    if (!samePage || !selectable(items[keep])) {
+      cur = -1;
+      for (var i = 0; i < items.length; i++) if (selectable(items[i])) { cur = i; break; }
+      document.getElementById("list").scrollTop = 0;
+    }
+    draw();
+  }
+
+  function move(dir) {
+    if (!items.length) return;
+    var i = cur;
+    for (var n = 0; n < items.length; n++) {
+      i = (i + dir + items.length) % items.length;
+      if (selectable(items[i])) { cur = i; break; }
+    }
+    draw();
+  }
+
+  function change(dir) {
+    var it = items[cur];
+    if (!it) return;
+    if (it.kind === "toggle") { it.value = it.value ? 0 : 1; }
+    else if (it.kind === "choice" || it.kind === "number") {
+      var v = it.value + dir * (it.step || 1);
+      if (it.kind === "choice") { if (v > it.max) v = it.min; if (v < it.min) v = it.max; }
+      else v = Math.max(it.min, Math.min(it.max, v));
+      it.value = v;
+    } else return;
+    draw();
+    if (it.key) send("set:" + it.key + ":" + it.value);
+    else if (it.kind === "number") send(it.id + ":" + it.value);
+    else send(it.id);
+  }
+
+  function activate() {
+    var it = items[cur];
+    if (!it || it.disabled) return;
+    if (it.kind === "toggle" || it.kind === "choice" || it.kind === "number") {
+      if (it.key || it.kind === "number") change(1);
+      else send(it.id);   // per-person toggles
+      return;
+    }
+    if (it.id) send(it.id);
+  }
+
+  function back() { send("back"); }
+
+  // gamepad (forwarded by the DLL)
+  function padInput(a) {
+    if (a === "up") move(-1);
+    else if (a === "down") move(1);
+    else if (a === "left") change(-1);
+    else if (a === "right") change(1);
+    else if (a === "a") activate();
+    else if (a === "x") change(1);
+    else if (a === "b") back();
+  }
+
+  document.addEventListener("keydown", function (e) {
+    var k = e.key;
+    if (k === "ArrowUp" || k === "w" || k === "W") move(-1);
+    else if (k === "ArrowDown" || k === "s" || k === "S") move(1);
+    else if (k === "ArrowLeft" || k === "a" || k === "A") change(-1);
+    else if (k === "ArrowRight" || k === "d" || k === "D") change(1);
+    else if (k === "Enter" || k === "e" || k === "E" || k === " ") activate();
+    else if (k === "Escape" || k === "Backspace" || k === "Tab") back();
+    else return;
+    e.preventDefault();
+  });
+  document.addEventListener("mousemove", function (e) {
+    var el = e.target.closest ? e.target.closest(".row") : null;
+    if (!el) return;
+    var i = +el.getAttribute("data-i");
+    if (i !== cur && selectable(items[i])) { cur = i; draw(); }
+  });
+  document.addEventListener("click", function () { activate(); });
+  document.addEventListener("wheel", function (e) { move(e.deltaY > 0 ? 1 : -1); });
+  log("menu loaded");
+</script>
+</body>
+</html>

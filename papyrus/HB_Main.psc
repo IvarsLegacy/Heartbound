@@ -1,0 +1,2342 @@
+Scriptname HB_Main extends Quest
+{Herzensband - executes what the DLL decides: OStim scenes, approaching, faces, gifts, meetings, bed and sleep}
+
+; alias 0 Player (HB_PlayerAlias), alias 1 GiftTarget (HB_GiftAlias)
+; Herzensband.esp: 0x800 HB_MainQuest, 0x801 HB_MeetQuest (alias 0 Date, alias 1 Spot; objective 10 spot, 20 home)
+
+string Property GropeActions = "gropingbreast,gropingbutt,gropingthigh,rubbingclitoris,vaginalfingering,analfingering,grindingpenis,grindingobject,mounting,holdingpenis,stroking" AutoReadOnly
+string Property SexActions = "vaginalsex,analsex,blowjob,cunnilingus,handjob,fingering,tribbing,boobjob,footjob,rubbingpenisagainstface,deepthroat,anilingus,thighjob,grindingthigh,grindingobject,lickingnipples,lickingpenis,lickingtesticles,suckingnipples,rimjob,femalemasturbation,malemasturbation" AutoReadOnly
+
+Actor player
+Quest meetQ
+ReferenceAlias giftAlias
+int ourThread = -1
+string ourKind = ""
+int watchThread = -1
+
+Event OnUpdate()
+	if watchThread >= 0 && watchThread == ourThread && OThread.IsRunning(watchThread)
+		HB_Core.TestReport("scene watchdog: ending thread " + watchThread)
+		OThread.Stop(watchThread)
+	endif
+	watchThread = -1
+EndEvent
+float[] ostimSaved
+bool ostimQuiet = false
+
+; OStim.esp globals: 0xE45 add actors at start, 0xDEF/0xDF0 player always dom/sub (straight), 0xDF1/0xDF2 (same sex), 0xDF3-0xDF5 'player selects role' (off)
+Function QuietOStim(Actor npc)
+	int[] ids = OStimGlobalIds()
+	if !ostimQuiet
+		ostimSaved = new float[8]
+		int i = 0
+		while i < 8
+			GlobalVariable g = Game.GetFormFromFile(ids[i], "OStim.esp") as GlobalVariable
+			if g
+				ostimSaved[i] = g.GetValue()
+			else
+				ostimSaved[i] = -1.0
+			endif
+			i += 1
+		endwhile
+		ostimQuiet = true
+	endif
+	; who leads: the setting, otherwise her nature (passionate, playful, proud, bold women lead)
+	bool sheLeads = false
+	int role = HB_Core.GetSetting("ffRole")
+	if role == 1
+		sheLeads = true
+	elseif role == 0
+		int pers = HB_Core.GetStat(npc, "pers") as int
+		sheLeads = pers == 1 || pers == 3 || pers == 4 || pers == 6
+	endif
+	float[] want = new float[8]
+	want[0] = 0.0
+	if sheLeads
+		want[2] = 1.0
+		want[4] = 1.0
+	else
+		want[1] = 1.0
+		want[3] = 1.0
+	endif
+	int j = 0
+	while j < 8
+		GlobalVariable g2 = Game.GetFormFromFile(ids[j], "OStim.esp") as GlobalVariable
+		if g2
+			g2.SetValue(want[j])
+		endif
+		j += 1
+	endwhile
+	HB_Core.TestReport("ostim quiet, she leads " + sheLeads)
+EndFunction
+
+Function RestoreOStim()
+	if !ostimQuiet
+		return
+	endif
+	int[] ids = OStimGlobalIds()
+	int i = 0
+	while i < 8
+		GlobalVariable g = Game.GetFormFromFile(ids[i], "OStim.esp") as GlobalVariable
+		if g && ostimSaved[i] >= 0.0
+			g.SetValue(ostimSaved[i])
+		endif
+		i += 1
+	endwhile
+	ostimQuiet = false
+EndFunction
+
+int[] Function OStimGlobalIds()
+	int[] ids = new int[8]
+	ids[5] = 0xDF3   ; player selects role: straight
+	ids[6] = 0xDF4   ; same sex
+	ids[7] = 0xDF5   ; threesome
+	ids[0] = 0xE45
+	ids[1] = 0xDEF
+	ids[2] = 0xDF0
+	ids[3] = 0xDF1
+	ids[4] = 0xDF2
+	return ids
+EndFunction
+Actor ourPartner
+ObjectReference ourFurn
+bool povMode = false
+bool meetSex = false
+
+; ------------------------------------------------------------------ setup
+Event OnInit()
+	Init()
+EndEvent
+
+Function Init()
+	player = Game.GetPlayer()
+	meetQ = Game.GetFormFromFile(0x801, "Herzensband.esp") as Quest
+	giftAlias = GetAliasById(1) as ReferenceAlias
+	RegisterForModEvent("HB_Action", "OnHBAction")
+	RegisterForModEvent("HB_Initiative", "OnHBInit")
+	RegisterForModEvent("HB_Prompt", "OnHBPrompt")
+	RegisterForModEvent("HB_Face", "OnHBFace")
+	RegisterForModEvent("HB_Notify", "OnHBNotify")
+	RegisterForModEvent("HB_Test", "OnHBTest")
+	RegisterForModEvent("HB_Walk", "OnHBWalk")
+	RegisterForModEvent("ostim_thread_start", "OnOStimStart")
+	RegisterForModEvent("ostim_thread_end", "OnOStimEnd")
+	RegisterForSleep()
+	ourThread = -1
+	HB_Core.SetBusy(false)
+	HB_Core.SetInScene(false)
+	if HB_Core.NeedsImport()
+		ImportORomance(false)
+	endif
+	RefreshMeetQuest()
+	Debug.Trace("[Herzensband] init, DLL version " + HB_Core.GetVersion())
+EndFunction
+
+; ------------------------------------------------------------------ menu actions
+Event OnHBAction(string asEvent, string asAction, float afNum, Form akSender)
+	Actor npc = akSender as Actor
+	if asAction == "camera"
+		ToggleCamera()
+		return
+	elseif asAction == "import"
+		ImportORomance(true)
+		return
+	elseif StringUtil.Find(asAction, "gesture_") == 0
+		DoGesture(StringUtil.Substring(asAction, 8))
+		return
+	endif
+	if !npc
+		return
+	endif
+	HB_Core.SetBusy(true)
+	npc.SetLookAt(player)
+	if asAction == "gift"
+		DoGift(npc)
+	elseif asAction == "hug" || asAction == "kiss"
+		if HB_Core.Attempt(npc, asAction) == 1
+			StartScene(npc, asAction, None)
+			return
+		endif
+	elseif asAction == "intimate"
+		if HB_Core.Attempt(npc, asAction) == 1
+			StartScene(npc, "sex", None)
+			return
+		endif
+	elseif asAction == "dance" || asAction == "embrace" || asAction == "hands" || asAction == "carry"
+		if HB_Core.Attempt(npc, asAction) == 1
+			StartScene(npc, asAction, None)
+			return
+		endif
+	elseif asAction == "dinner"
+		if HB_Core.Attempt(npc, "dinner") == 1
+			DinnerDate(npc)
+		endif
+	elseif asAction == "bed"
+		if HB_Core.Attempt(npc, "bed") == 1
+			ObjectReference bed = FindBed(player, 4000.0)
+			if bed
+				StartScene(npc, "cuddle", bed)
+				return
+			endif
+			HB_Core.Say(npc, "nobed")
+		endif
+	elseif StringUtil.Find(asAction, "life_") == 0
+		if HB_Core.Attempt(npc, asAction) == 1
+			LifeApply(npc, asAction)
+		endif
+	elseif asAction == "marry_temple"
+		HB_Core.Attempt(npc, asAction)
+		Faction pm = Game.GetForm(0x19809) as Faction
+		if pm && !npc.IsInFaction(pm)
+			npc.AddToFaction(pm)
+		endif
+	else
+		HB_Core.Attempt(npc, asAction)
+		if asAction == "talk" || asAction == "compliment" || asAction == "flirt"
+			Utility.Wait(2.5)
+		endif
+	endif
+	npc.ClearLookAt()
+	HB_Core.SetBusy(false)
+EndEvent
+
+; ------------------------------------------------------------------ NPC initiative
+Event OnHBInit(string asEvent, string asAction, float afNum, Form akSender)
+	Actor npc = akSender as Actor
+	if asAction == "hold_clear"   ; after loading: nobody stays held from an old save
+		Quest cq = Game.GetFormFromFile(0x81A, "Herzensband.esp") as Quest
+		if cq
+			ReferenceAlias ca = cq.GetAliasById(0) as ReferenceAlias
+			Actor was = ca.GetActorReference()
+			if was
+				ca.Clear()
+				was.SetDontMove(false)
+				was.EvaluatePackage()
+			endif
+		endif
+		if holdNpc
+			Package come = Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package
+			ActorUtil.RemovePackageOverride(holdNpc, come)
+			holdNpc.SetDontMove(false)
+			holdNpc.EvaluatePackage()
+		endif
+		holdNpc = None
+		return
+	endif
+	; nobody asks for something new while one of you is still in a scene (a dance, a kiss …)
+	if npc && asAction != "glance" && asAction != "meet_release" && (OActor.IsInOStim(player) || OActor.IsInOStim(npc))
+		HB_Core.TestReport("initiative " + asAction + " skipped - a scene is running")
+		HB_Core.SetBusy(false)
+		return
+	endif
+	if asAction == "glance"
+		if npc && npc.Is3DLoaded()
+			npc.SetLookAt(player)
+			Utility.Wait(4.0)
+			npc.ClearLookAt()
+		endif
+		return
+	elseif asAction == "touch"
+		; a secret crush comes close for a moment
+		if npc && npc.Is3DLoaded() && !OActor.IsInOStim(npc)
+			npc.SetLookAt(player)
+			if npc.GetDistance(player) > 160.0 && npc.GetDistance(player) < 1500.0
+				npc.PathToReference(player, 0.4)
+			endif
+			Utility.Wait(4.0)
+			npc.ClearLookAt()
+		endif
+		return
+	elseif asAction == "talk_hold"
+		; you talk to her (quick dialogue): Heartbound takes her over - she stops, turns to you and waits,
+		; like in a Skyrim conversation, and stays until whatever you choose is completely over
+		if npc && !OActor.IsInOStim(npc)
+			; locked like in a Skyrim conversation: she stops dead, faces you, no walking, no wandering off
+			locking = true
+			Lock(npc, true)
+			if npc.GetSitState() == 0
+				Debug.SendAnimationEvent(npc, "IdleForceDefaultState")   ; out of her walk cycle (never out of her chair)
+			endif
+			HoldInPlace(npc)
+			locking = false
+		endif
+		return
+	elseif asAction == "prompt_lock"    ; she asks you something: she stands still before you while you answer
+		if npc && !OActor.IsInOStim(npc)
+			Package come = Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package
+			ActorUtil.RemovePackageOverride(npc, come)   ; she is here: from walking to standing still
+			Lock(npc, true)
+		endif
+		return
+	elseif asAction == "look_at"
+		; she speaks to you: she looks you in the eyes while she does - then her eyes are her own again
+		; (unless Heartbound holds her or you are talking with her: then she keeps looking at you)
+		if npc && !OActor.IsInOStim(npc)
+			npc.SetLookAt(player)
+			Utility.Wait(afNum)
+			if npc != holdNpc && !HB_Core.TalkingTo(npc) && !OActor.IsInOStim(npc)
+				npc.ClearLookAt()
+			endif
+		endif
+		return
+	elseif asAction == "talk_release"   ; menu closed without choosing anything
+		ReleaseHold(npc, "menu closed")
+		return
+	elseif asAction == "hold_done"      ; Heartbound is finished with her (busy over, no scene, no question open)
+		ReleaseHold(npc, "finished")
+		return
+	elseif asAction == "lock_clear"     ; the talk is over but she still stood locked: let her go
+		if npc && npc != holdNpc && !OActor.IsInOStim(npc)
+			Lock(npc, false)
+			npc.ClearLookAt()
+			HB_Core.TestReport("lock cleared: " + npc.GetDisplayName())
+		endif
+		return
+	elseif asAction == "hold_release"   ; emergency brake
+		if !OActor.IsInOStim(npc)
+			ReleaseHold(npc, "watchdog")
+		endif
+		return
+	elseif asAction == "life_sync"
+		LifeSync(npc)
+		return
+	elseif asAction == "catch_up"
+		if npc && !OActor.IsInOStim(npc) && !npc.IsInCombat()
+			npc.MoveTo(player, -110.0 * Math.Sin(player.GetAngleZ()), -110.0 * Math.Cos(player.GetAngleZ()), 0.0, false)
+			HB_Core.SnapToNavmesh(npc)   ; behind you may be a wall or a table
+			npc.EvaluatePackage()
+			HB_Core.TestReport("life: " + npc.GetDisplayName() + " caught up, distance " + npc.GetDistance(player))
+		endif
+		return
+	elseif asAction == "vomit_start"
+		; as Animated Inebriation does it: out of whatever idle into the base idle, which OAR swaps for throwing up; she stays put
+		if npc && !OActor.IsInOStim(npc) && npc.GetSitState() == 0 && !npc.IsSwimming()
+			if npc == player
+				Game.ForceThirdPerson()   ; controls stay free until the spray is out: with any of them off the player casts nothing (measured 17.12.)
+			else
+				npc.SetHeadTracking(false)
+				npc.KeepOffsetFromActor(npc, 0.0, 0.0, 0.0, afFollowRadius = 0.0)
+			endif
+			Debug.SendAnimationEvent(npc, "IdleForceDefaultState")
+			MfgConsoleFunc.SetPhonemeModifier(npc, 0, 0, 100)
+			npc.SetExpressionOverride(3, 100)
+			HB_Core.TestReport("vomit: " + npc.GetDisplayName() + " starts (base idle, held), spray " + (HB_Core.VomitSpray(npc) != None))
+			; the spray comes from the DLL 2 s later (Papyrus waits are unreliable while the player's scripts are busy)
+		endif
+		return
+	elseif asAction == "vomit_hold"
+		; the spray is out: now fighting goes off too, like the original after its cast
+		if npc == player && npc.HasMagicEffectWithKeyword(Game.GetFormFromFile(0x95A, "Herzensband.esp") as Keyword)
+			Game.DisablePlayerControls(true, true, true, false, true, false, true, true, 0)
+		endif
+		return
+	elseif asAction == "vomit_end"
+		if npc
+			if npc == player
+				Game.EnablePlayerControls()
+			else
+				npc.ClearKeepOffsetFromActor()
+				npc.SetHeadTracking(true)
+			endif
+			MfgConsoleFunc.SetPhonemeModifier(npc, 0, 0, 0)
+			npc.ClearExpressionOverride()
+			if npc.GetSitState() == 0 && !npc.IsSwimming()
+				Debug.SendAnimationEvent(npc, "idlewipebrow")
+			endif
+			HB_Core.TestReport("vomit: " + npc.GetDisplayName() + " done, wipes her mouth")
+		endif
+		return
+	elseif asAction == "home_bed_in"
+		; bedtime, she stands at the bed: she lies down (activating the bed is how NPCs get into furniture)
+		if npc && !OActor.IsInOStim(npc) && !npc.IsInCombat() && npc != holdNpc
+			ObjectReference bed = HB_Core.LifeSpot(npc, 1)
+			if bed
+				Faction hh = Game.GetForm(0x000F2073) as Faction
+				HB_Core.TestReport("life: bed " + bed + " owner " + bed.GetActorOwner() + " / " + bed.GetFactionOwner() + ", she in household " + npc.IsInFaction(hh) + ", in use " + bed.IsFurnitureInUse())
+				bed.Activate(npc)
+				Utility.Wait(4.0)
+				if npc.GetSleepState() == 0 && npc.GetSitState() == 0
+					; she can't get into this one (some house mods' beds can't be reached): the next bed in the house is hers
+					ObjectReference nb = HB_Core.LifeNextBed(npc)
+					int[] li = HB_Core.LifeInfo(npc)
+					if nb && li[1] >= 0
+						if hh
+							nb.SetFactionOwner(hh)
+						endif
+						LifeMarker(li[1], 1).MoveTo(nb)
+						npc.EvaluatePackage()
+					endif
+					HB_Core.TestReport("life: can't get into " + bed + " - next bed " + nb)
+				else
+					HB_Core.TestReport("life: " + npc.GetDisplayName() + " lies down - sleep state " + npc.GetSleepState() + ", sitting " + npc.GetSitState())
+				endif
+			endif
+		endif
+		return
+	elseif asAction == "home_unblock"
+		if npc && !npc.IsInDialogueWithPlayer() && !OActor.IsInOStim(npc) && npc != holdNpc && !npc.IsInCombat()
+			npc.SetDontMove(false)
+			; (the DLL already put her back onto the navmesh)
+			if afNum >= 2.0
+				; blocked again: not the navmesh - she can't find the way out of her spot (a cupboard, a chair). A real path order
+				; gets her loose (it does every time she comes to you); then her own package from free floor
+				int[] linfo = HB_Core.LifeInfo(npc)
+				int slot = -1
+				if linfo.Length > 1 && linfo[0] == 3
+					slot = linfo[1]
+				endif
+				ObjectReference mid = None
+				if slot >= 0
+					mid = LifeMarker(slot, 0)
+				endif
+				if mid
+					HB_Core.TestReport("life: " + npc.GetDisplayName() + " way-blocked again (" + afNum as int + ") - walks to the middle of the house")
+					npc.PathToReference(mid, 0.6)
+				endif
+			endif
+			npc.EvaluatePackage()
+			HB_Core.TestReport("life: " + npc.GetDisplayName() + " way-blocked - AI fresh (sit state " + npc.GetSitState() + ")")
+		endif
+		return   ; a quiet repair - never a reason to walk up to you and ask
+	elseif asAction == "home_unstick"
+		; her way to bed or hearth is blocked at home: she gets there anyway, like Skyrim moves people it can't walk (only her home routine - never toward you)
+		if npc && !OActor.IsInOStim(npc) && !npc.IsInCombat() && npc != holdNpc
+			int[] info = HB_Core.LifeInfo(npc)
+			ObjectReference target = LifeMarker(info[1], afNum as int)
+			if target && target.GetParentCell() == npc.GetParentCell()
+				; beside it, on the side she came from (inside a bed's collision she would be stuck again) - then into the bed
+				float dx = npc.GetPositionX() - target.GetPositionX()
+				float dy = npc.GetPositionY() - target.GetPositionY()
+				float len = Math.Sqrt(dx * dx + dy * dy)
+				if len < 1.0
+					len = 1.0
+				endif
+				npc.MoveTo(target, 150.0 * dx / len, 150.0 * dy / len, 0.0, true)   ; beside it (on her side), not onto a big bed
+				HB_Core.SnapToNavmesh(npc)   ; beside a bed may be a wall: onto walkable floor
+				ObjectReference furn = HB_Core.LifeSpot(npc, afNum as int)
+				if afNum as int == 1 && furn
+					furn.Activate(npc)
+				endif
+				npc.EvaluatePackage()
+				HB_Core.TestReport("life: " + npc.GetDisplayName() + " way blocked - moved to " + afNum as int + ", distance " + npc.GetDistance(target))
+			endif
+		endif
+		return
+	elseif asAction == "work_on" || asAction == "work_off"
+		LifeWork(npc, asAction == "work_on")
+		return
+	elseif asAction == "come_talk"
+		; she has something to tell you: she walks up to you first, then she says it face to face
+		if npc && npc.Is3DLoaded() && !OActor.IsInOStim(npc)
+			npc.SetLookAt(player)
+			Package work = HB_Core.WorkPackage(npc)
+			if work
+				ActorUtil.RemovePackageOverride(npc, work)   ; a moment for you, then back to work
+			endif
+			Approach(npc, player, 110.0)
+			HB_Core.TestReport("come_talk: she stands " + npc.GetDistance(player) + " away")
+			HB_Core.TalkNow(npc)
+			Utility.Wait(5.0)
+			npc.ClearLookAt()
+			if work && HB_Core.AtWork(npc)
+				ActorUtil.AddPackageOverride(npc, work, 100)
+				npc.EvaluatePackage()
+			endif
+		endif
+		HB_Core.SetBusy(false)
+		return
+	elseif asAction == "leave"
+		LeaveFollower(npc)
+		return
+	elseif asAction == "rank"
+		; Skyrim's relationship rank follows Heartbound: only raised - lowered only when she is over you / heartbroken
+		if npc
+			int code = afNum as int
+			int want = code / 2
+			int cur = npc.GetRelationshipRank(player)
+			if want > cur || (code % 2 == 1 && cur > want && cur <= 4)
+				npc.SetRelationshipRank(player, want)
+				HB_Core.TestReport("relationship rank " + cur + " -> " + want)
+			endif
+		endif
+		return
+	elseif asAction == "flower"
+		; a shy one never says it - you just find a rose in your pack
+		Form rose = Game.GetFormFromFile(0x810, "Herzensband.esp")
+		if rose
+			player.AddItem(rose, 1, true)
+		endif
+		return
+	elseif asAction == "furniture"
+		OnPlayerFurniture(akSender as ObjectReference)
+		return
+	elseif asAction == "meet_spot" || asAction == "meet_home"
+		SetupMeeting(npc, afNum as int)
+		return
+	elseif asAction == "meet_prepare"
+		PrepareMeeting(npc)
+		return
+	elseif asAction == "meet_arrived"
+		npc.SetDontMove(false)
+		if HB_Core.GetMeetingType() != 1
+			SetDateMode(4, player)
+		endif
+		npc.SetLookAt(player)
+		; she sees you come in and walks up to you - she speaks once she stands in front of you
+		if !Approach(npc, player, 110.0) && npc.GetDistance(player) > 300.0
+			HB_Core.MeetingNotYet()   ; try again in a moment, once she can reach you
+			HB_Core.SetBusy(false)
+			return
+		endif
+		HB_Core.TestReport("meeting: she speaks at distance " + npc.GetDistance(player))
+		if !HB_Core.Ask(npc, "meet_arrived")
+			FinishInitiative(npc, "meet_arrived", "a")
+		endif
+		return
+	elseif asAction == "meet_release"
+		ReleaseMeeting(npc)
+		return
+	endif
+	if !npc
+		HB_Core.SetBusy(false)
+		return
+	endif
+	; walk up to the player first - close enough to talk, like any Skyrim conversation
+	if !Approach(npc, player, 110.0)
+		npc.ClearLookAt()
+		HB_Core.SetBusy(false)
+		return
+	endif
+	if asAction == "strip"
+		StripFor(npc)
+	endif
+	if !HB_Core.Ask(npc, asAction)
+		FinishInitiative(npc, asAction, "a")   ; automatic (settings)
+		ReleaseHold(npc, "done")
+	endif
+EndEvent
+
+; ------------------------------------------------------------------ she undresses in front of you
+Form[] stripped
+Actor strippedBy
+
+Function StripFor(Actor npc)
+	stripped = new Form[32]
+	strippedBy = npc
+	int n = 0
+	int slot = 0x00000001
+	int i = 0
+	while i < 31
+		Form f = npc.GetWornForm(slot)
+		if f && (f as Armor) && stripped.Find(f) < 0
+			stripped[n] = f
+			n += 1
+		endif
+		slot = slot * 2
+		i += 1
+	endwhile
+	npc.SetLookAt(player)
+	Debug.SendAnimationEvent(npc, "IdleForceDefaultState")
+	i = 0
+	while i < n
+		npc.UnequipItem(stripped[i], false, true)
+		Utility.Wait(0.35)
+		i += 1
+	endwhile
+EndFunction
+
+Function Redress(Actor npc)
+	if !npc || npc != strippedBy || !stripped
+		return
+	endif
+	int i = 0
+	while i < stripped.Length
+		if stripped[i]
+			npc.EquipItem(stripped[i], false, true)
+			Utility.Wait(0.2)
+		endif
+		i += 1
+	endwhile
+	strippedBy = None
+EndFunction
+
+Event OnHBPrompt(string asEvent, string asArg, float afNum, Form akSender)
+	int p = StringUtil.Find(asArg, ":")
+	if p < 0
+		return
+	endif
+	Actor npc = akSender as Actor
+	FinishInitiative(npc, StringUtil.Substring(asArg, 0, p), StringUtil.Substring(asArg, p + 1))
+	ReleaseHold(npc, "answered")
+	if npc && npc != holdNpc && ourThread < 0 && !OActor.IsInOStim(npc)
+		Lock(npc, false)   ; she asked without being held (or the hold already ended): the question is answered, she is free
+	endif
+EndEvent
+
+Function FinishInitiative(Actor npc, string act, string ans)
+	if !npc
+		HB_Core.SetBusy(false)
+		return
+	endif
+	if act == "hug" || act == "kiss"
+		if ans == "a"
+			HB_Core.Attempt(npc, "i_" + act)
+			StartScene(npc, act, None)
+			return
+		endif
+	elseif act == "embrace" || act == "hands" || act == "carry"
+		if ans == "a"
+			HB_Core.Attempt(npc, "i_hug")
+			StartScene(npc, act, None)
+			return
+		endif
+	elseif act == "sit_comfort"
+		if ans == "a"
+			StartScene(npc, "embrace", None)
+			return
+		endif
+	elseif act == "sit_rain"
+		if ans == "a"
+			StartScene(npc, "hug", None)
+			return
+		endif
+	elseif act == "sit_sunset"
+		if ans == "a"
+			HB_Core.Attempt(npc, "i_kiss")
+			StartScene(npc, "kiss", None)
+			return
+		endif
+	elseif act == "sit_room"
+		if ans == "a"
+			GoToRoom(npc)
+			return
+		endif
+	elseif act == "sit_mara"
+		if ans == "a"
+			if HB_Core.Attempt(npc, "propose") == 1
+				StartScene(npc, "kiss", None)
+				return
+			endif
+		endif
+	elseif act == "confess"
+		if ans == "a"
+			StartScene(npc, "kiss", None)
+			return
+		endif
+	elseif act == "worry"
+		if ans == "a"
+			HB_Core.Attempt(npc, "i_hug")
+			StartScene(npc, "hug", None)
+			return
+		endif
+	elseif act == "reunion"
+		if ans == "a"
+			HB_Core.Attempt(npc, "i_reunion")
+			StartScene(npc, "hug", None)
+			return
+		elseif ans == "x"
+			HB_Core.Attempt(npc, "i_reunion")
+		endif
+	elseif act == "strip"
+		if ans == "a"
+			HB_Core.Attempt(npc, "i_sex")
+			StartScene(npc, "sex", None)
+			strippedBy = None
+			return
+		endif
+		Utility.Wait(2.0)
+		Redress(npc)
+	elseif act == "sex"
+		if ans == "a"
+			HB_Core.Attempt(npc, "i_sex")
+			StartScene(npc, "sex", None)
+			return
+		endif
+	elseif act == "gift"
+		if ans == "a"
+			NpcGivesGift(npc)
+		else
+			HB_Core.Say(npc, "gift_keep")
+		endif
+	elseif act == "bed_join"
+		if ans == "a"
+			StartScene(npc, "cuddle", ourFurn)
+			return
+		elseif ans == "x"
+			StartScene(npc, "sex", ourFurn)
+			return
+		endif
+	elseif act == "sleep_cuddle"
+		if ans == "a"
+			SleepTogether(npc, true)
+		elseif ans == "x"
+			StartScene(npc, "sex", ourFurn)
+			return
+		endif
+	elseif act == "sleep_after"
+		if ans == "a"
+			SleepTogether(npc, true)
+		elseif ans == "x"
+			SleepTogether(npc, false)
+		endif
+	elseif act == "meet_arrived"
+		if ans == "a"
+			HB_Core.MeetingDone(npc, 1)
+			meetSex = true
+			ObjectReference f = MeetingFurniture(npc)
+			StopMeetQuest(npc)
+			StartScene(npc, "sex", f)
+			return
+		elseif ans == "x"
+			HB_Core.MeetingDone(npc, 1)
+			StopMeetQuest(npc)
+			StartScene(npc, "kiss", None)
+			return
+		else
+			HB_Core.MeetingDone(npc, 0)
+			StopMeetQuest(npc)
+		endif
+	endif
+	; confront, admire_approach, proposition, date_invite: the DLL did the rest
+	npc.ClearLookAt()
+	HB_Core.SetBusy(false)
+EndFunction
+
+Actor walkNpc
+ObjectReference walkTarget
+float walkDist
+bool walking
+
+Event OnHBWalk(string asEvent, string asArg, float afNum, Form akSender)
+	Actor npc = walkNpc
+	ObjectReference target = walkTarget
+	int calls = 0
+	while walking && npc && npc.GetDistance(target) > walkDist + 60.0 && calls < 12
+		npc.PathToReference(target, 0.6)
+		calls += 1
+		if walking && npc.GetDistance(target) > walkDist + 60.0
+			Utility.Wait(0.4)
+		endif
+	endwhile
+EndEvent
+
+Actor holdNpc = None
+
+; THE rule: while Heartbound works with someone, its package holds her (in front of you, facing you);
+; she goes back to her own AI only when Heartbound is really finished with her
+Function Hold(Actor npc)
+	if holdNpc && holdNpc != npc
+		ReleaseHold(holdNpc, "someone else now")
+	endif
+	Quest comeQ = Game.GetFormFromFile(0x81A, "Herzensband.esp") as Quest
+	if comeQ
+		if !comeQ.IsRunning()
+			comeQ.Start()
+		endif
+		ReferenceAlias comer = comeQ.GetAliasById(0) as ReferenceAlias
+		if comer && comer.GetActorReference() != npc
+			comer.ForceRefTo(npc)
+		endif
+	endif
+	holdNpc = npc
+	npc.SetLookAt(player)
+	TakeOver(npc, true)
+	HB_Core.HoldStarted(npc)
+EndFunction
+
+; the conversation lock, like Skyrim's own dialogue: Skyrim's "DoNothing" package on top of everything -
+; no idles, no wandering, no package of hers; she only stands and looks at you
+bool locking = false
+
+Function Lock(Actor npc, bool on)
+	Package still = Game.GetFormFromFile(0x961, "Herzensband.esp") as Package   ; HB_PkgStill (built on DoNothing)
+	if !still
+		return
+	endif
+	if on && (npc.GetSitState() != 0 || npc.GetSleepState() != 0)
+		; in a chair, on a bar stool, in bed: like Skyrim's dialogue she stays where she is and only looks at you -
+		; a still package would tear her out of the furniture and leave her standing in the bed / on the stool
+		npc.SetLookAt(player)
+		HB_Core.DialogueLock(npc, true)
+		return
+	endif
+	if on
+		Scene sc = npc.GetCurrentScene()
+		if sc
+			sc.Stop()
+		endif
+		Package come = Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package
+		ActorUtil.RemovePackageOverride(npc, come)   ; standing still now, not walking to you - two wishes make her jitter
+		ActorUtil.AddPackageOverride(npc, still, 100, 1)
+		npc.SetDontMove(true)
+		npc.SetLookAt(player)
+		HB_Core.DialogueLock(npc, true)
+	else
+		ActorUtil.RemovePackageOverride(npc, still)
+		npc.SetDontMove(false)
+		HB_Core.DialogueLock(npc, false)
+	endif
+	npc.EvaluatePackage()
+EndFunction
+
+; nothing outranks us while Heartbound has her: out of any running vanilla scene (applause, audiences, chatter),
+; and our package as a PapyrusUtil override on top of every quest alias and her own AI
+Function TakeOver(Actor npc, bool withPackage)
+	Scene sc = npc.GetCurrentScene()
+	if sc
+		HB_Core.TestReport("take over: " + npc.GetDisplayName() + " leaves scene " + sc)
+		sc.Stop()
+	endif
+	Package come = Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package
+	if come
+		if withPackage
+			ActorUtil.AddPackageOverride(npc, come, 100, 1)
+		else
+			ActorUtil.RemovePackageOverride(npc, come)
+		endif
+	endif
+	npc.EvaluatePackage()
+EndFunction
+
+; scene time: OStim drives her; our package steps aside but she stays ours (holdNpc kept, no release)
+Function SuspendHold(Actor npc)
+	if holdNpc != npc
+		return
+	endif
+	Quest comeQ = Game.GetFormFromFile(0x81A, "Herzensband.esp") as Quest
+	if comeQ
+		ReferenceAlias comer = comeQ.GetAliasById(0) as ReferenceAlias
+		if comer && comer.GetActorReference() == npc
+			comer.Clear()
+		endif
+	endif
+	Lock(npc, false)
+	TakeOver(npc, false)   ; OStim alone now - and no vanilla scene idles (applause) break into the animation
+EndFunction
+
+; the conversation lock: no package that moves her - she stays where she stands, turned to you
+Function HoldInPlace(Actor npc)
+	if holdNpc && holdNpc != npc
+		ReleaseHold(holdNpc, "someone else now")
+	endif
+	holdNpc = npc
+	npc.SetLookAt(player)
+	HB_Core.HoldStarted(npc)
+EndFunction
+
+; let her go back to her own day - only when the conversation / scene is really over
+Function ReleaseHold(Actor npc, string why)
+	if !holdNpc || (npc && npc != holdNpc)
+		return
+	endif
+	if why != "goodbye said" && why != "watchdog" && (OActor.IsInOStim(holdNpc) || ourThread >= 0)
+		return   ; a scene runs: she is only free after it, once she has said goodbye
+	endif
+	if why != "menu closed" && why != "goodbye said" && why != "watchdog" && HB_Core.TalkingTo(holdNpc)
+		HB_Core.TestReport("hold kept (" + why + "): you are still talking to " + holdNpc.GetDisplayName())
+		return   ; you are talking with her: she stays until the dialogue closes
+	endif
+	Actor h = holdNpc
+	holdNpc = None
+	HB_Core.HoldEnded(h)
+	Quest comeQ = Game.GetFormFromFile(0x81A, "Herzensband.esp") as Quest
+	if comeQ
+		ReferenceAlias comer = comeQ.GetAliasById(0) as ReferenceAlias
+		if comer && comer.GetActorReference() == h
+			comer.Clear()
+		endif
+	endif
+	Lock(h, false)
+	h.ClearLookAt()
+	Package come = Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package
+	if come
+		ActorUtil.RemovePackageOverride(h, come)
+	endif
+	h.EvaluatePackage()
+	HB_Core.TestReport("hold released (" + why + "), she stands " + h.GetDistance(player) + " away")
+EndFunction
+
+bool Function Approach(Actor npc, ObjectReference target, float dist)
+	if !npc.Is3DLoaded() || npc.IsInCombat() || player.IsInCombat()
+		HB_Core.TestReport("approach skipped: loaded " + npc.Is3DLoaded() + " combat " + npc.IsInCombat())
+		return false
+	endif
+	; a conversation lock still being set up (the quick dialogue you just closed with a choice) must finish first,
+	; or it would pin her right after we freed her
+	float lw = Utility.GetCurrentRealTime()
+	while locking && Utility.GetCurrentRealTime() - lw < 3.0
+		Utility.Wait(0.1)
+	endwhile
+	Lock(npc, false)   ; she may be locked in a conversation: to come over she must be free to walk
+	npc.SetLookAt(player)
+	if npc.GetSitState() == 3 && npc.GetDistance(target) < 260.0
+		return true   ; she sits right next to you: she asks from her seat
+	endif
+	; she comes over to you - no request from across the room. The walking runs on its own thread
+	; (Skyrim's path call can give up at once or hang); here we only watch that she really gets closer.
+	walkNpc = npc
+	walkTarget = target
+	walkDist = dist
+	walking = true
+	; to you: an AI package walks her up on her own, like anyone in Skyrim who wants a word with you
+	Quest comeQ = Game.GetFormFromFile(0x81A, "Herzensband.esp") as Quest
+	ReferenceAlias comer = None
+	if target == player && comeQ
+		if !comeQ.IsRunning()
+			comeQ.Start()
+		endif
+		comer = comeQ.GetAliasById(0) as ReferenceAlias
+	endif
+	if comer
+		comer.ForceRefTo(npc)
+		TakeOver(npc, true)
+	else
+		SendModEvent("HB_Walk")   ; to a bed or a spot: the path call
+	endif
+	float best = npc.GetDistance(target)
+	float lastGain = Utility.GetCurrentRealTime()
+	float started = lastGain
+	float nudged = started
+	int nudges = 0
+	; progress = she is on her way: getting closer OR walking at all (a path around a fire pit or a table first leads away)
+	float px = npc.GetPositionX()
+	float py = npc.GetPositionY()
+	float bestAt = started
+	while walking && npc.GetDistance(target) > dist + 60.0 && Utility.GetCurrentRealTime() - started < 60.0 && Utility.GetCurrentRealTime() - lastGain < 12.0 && !player.IsInCombat()
+		Utility.Wait(0.5)
+		float d = npc.GetDistance(target)
+		float mx = npc.GetPositionX() - px
+		float my = npc.GetPositionY() - py
+		bool moving = mx * mx + my * my > 400.0   ; more than 20 units since the last look
+		px = npc.GetPositionX()
+		py = npc.GetPositionY()
+		if d < best - 25.0
+			best = d
+			bestAt = Utility.GetCurrentRealTime()
+			lastGain = bestAt
+		elseif moving && Utility.GetCurrentRealTime() - bestAt < 10.0 && npc.GetCurrentPackage() == (Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package)
+			lastGain = Utility.GetCurrentRealTime()   ; she walks under our package (a detour): leave her be - but not for ever
+		elseif Utility.GetCurrentRealTime() - lastGain > 3.0 && Utility.GetCurrentRealTime() - nudged > 3.0
+			; stuck: make her AI think again (a chair, a door, another package) - and say what holds her
+			nudged = Utility.GetCurrentRealTime()
+			nudges += 1
+			Lock(npc, false)   ; a conversation lock that came in late must not pin her
+			if comer
+				TakeOver(npc, true)
+			endif
+			if nudges >= 2 || (comer && npc.GetCurrentPackage() != (Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package))
+				SendModEvent("HB_Walk")   ; the package does not bring her: walk her over directly (she walks, nobody is moved)
+			endif
+			HB_Core.TestReport("approach: " + npc.GetDisplayName() + " not getting closer (" + d + "), sit state " + npc.GetSitState() + ", package " + npc.GetCurrentPackage() + ", overrides " + ActorUtil.CountPackageOverride(npc) + ", scene " + npc.GetCurrentScene() + ", ai " + npc.IsAIEnabled())
+		endif
+	endwhile
+	walking = false
+	bool arrived = npc.GetDistance(target) <= dist + 120.0 && !player.IsInCombat() && !npc.IsInCombat()
+	if comer && arrived
+		; she stays in front of you until the whole thing is over (question, answer, scene, goodbye)
+		Hold(npc)
+	elseif comer
+		comer.Clear()
+		TakeOver(npc, false)
+	endif
+	HB_Core.TestReport("approach (" + (comer != None) + " package) took " + (Utility.GetCurrentRealTime() - started) + " s, distance " + npc.GetDistance(target))
+	if npc.GetDistance(target) > dist + 120.0 || player.IsInCombat() || npc.IsInCombat()
+		HB_Core.TestReport("approach failed, distance " + npc.GetDistance(target) + ", sit state " + npc.GetSitState() + ", package " + npc.GetCurrentPackage() + ", come package was " + (Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package))
+		return false
+	endif
+	return true
+EndFunction
+
+; ------------------------------------------------------------------ faces
+Event OnHBFace(string asEvent, string asMood, float afSecs, Form akSender)
+	Actor a = akSender as Actor
+	if !a || a == player || !a.Is3DLoaded() || OActor.IsInOStim(a)
+		return
+	endif
+	int mood = 2
+	int strength = 60
+	int look = 0
+	if asMood == "love"
+		strength = 85
+		look = 15
+	elseif asMood == "blush"
+		strength = 50
+		look = 45
+	elseif asMood == "longing"
+		strength = 40
+	elseif asMood == "sad" || asMood == "hurt"
+		mood = 3
+		strength = 70
+		look = 35
+	elseif asMood == "angry" || asMood == "jealous"
+		mood = 0
+		strength = 70
+	elseif asMood == "annoyed"
+		mood = 0
+		strength = 40
+	elseif asMood == "disgust"
+		mood = 6
+		strength = 55
+	elseif asMood == "puzzled"
+		mood = 5
+		strength = 60
+	endif
+	a.SetExpressionOverride(mood, strength)
+	if look > 0
+		MfgConsoleFunc.SetPhonemeModifier(a, 1, 8, look)
+	endif
+	Utility.Wait(afSecs)
+	if !OActor.IsInOStim(a)
+		a.ClearExpressionOverride()
+		if look > 0
+			MfgConsoleFunc.SetPhonemeModifier(a, 1, 8, 0)
+		endif
+	endif
+EndEvent
+
+Event OnHBNotify(string asEvent, string asText, float afNum, Form akSender)
+	Debug.Notification(asText)
+EndEvent
+
+; ------------------------------------------------------------------ OStim
+; she rented a room: she takes your hand, a short fade, and you are both at the bed upstairs
+Function GoToRoom(Actor npc)
+	ObjectReference bed = OFurniture.FindFurnitureOfType("doublebed", player, 4500.0, 400.0)
+	if !bed
+		bed = FindBed(player, 4500.0)
+	endif
+	if !bed
+		HB_Core.Say(npc, "nobed")
+		npc.ClearLookAt()
+		HB_Core.SetBusy(false)
+		return
+	endif
+	if ourThread >= 0 && OThread.IsRunning(ourThread)
+		OThread.Stop(ourThread)
+		Utility.Wait(1.5)
+	endif
+	HB_Core.Note(npc, "to_room")
+	ImageSpaceModifier fadeIn = Game.GetForm(0xF756D) as ImageSpaceModifier
+	ImageSpaceModifier hold = Game.GetForm(0xF756E) as ImageSpaceModifier
+	ImageSpaceModifier back = Game.GetForm(0xF756F) as ImageSpaceModifier
+	if fadeIn
+		fadeIn.Apply()
+		Utility.Wait(1.8)
+		fadeIn.PopTo(hold)
+	endif
+	; both stand next to the bed - not on it (a bed you lie in is "going to sleep" for other mods); OStim puts you into it
+	npc.MoveTo(player)
+	Utility.WaitMenuMode(0.3)
+	player.MoveTo(bed, 0.0, 0.0, 0.0, false)
+	npc.MoveTo(bed, 0.0, 0.0, 0.0, false)
+	player.SetPosition(player.GetPositionX() - 90.0 * Math.Sin(bed.GetAngleZ() + 90.0), player.GetPositionY() - 90.0 * Math.Cos(bed.GetAngleZ() + 90.0), bed.GetPositionZ())
+	npc.SetPosition(player.GetPositionX() + 40.0, player.GetPositionY(), bed.GetPositionZ())
+	Utility.WaitMenuMode(0.8)
+	if hold
+		hold.PopTo(back)
+	endif
+	HB_Core.TestReport("room: at bed " + bed.GetFormID())
+	StartScene(npc, "sex", bed)
+EndFunction
+
+; the scene the player ticked for this moment (Settings > Choose scenes); "" = Heartbound decides
+string Function MyScene(string kind)
+	string mine = HB_Core.UserScene(kind)
+	if mine == ""
+		return ""
+	endif
+	string[] parts = StringUtil.Split(mine, "|")
+	if parts.Length > 1 || OMetadata.GetName(parts[0]) == ""
+		HB_Core.TestReport("my scene " + mine + " skipped (needs furniture or not installed)")
+		return ""
+	endif
+	HB_Core.TestReport("my scene for " + kind + ": " + parts[0])
+	return parts[0]
+EndFunction
+
+; hand-picked tender moments from OStim Romance Expansion (OARE), when installed
+string Function PickNamed(string kind, bool ff)
+	; two women: the tender scenes of Night-blooming Violets come first
+	if ff
+		string nb = ""
+		if kind == "embrace"
+			nb = "MNBVStandingHug,MNBVStandingHug2"
+		elseif kind == "hands"
+			nb = "MNBVHoldingHands,MNBVHoldingHandsKissHand"
+		elseif kind == "kiss"
+			nb = "MNBVHoldingHandsKiss"
+		endif
+		if nb != "" && Utility.RandomInt(0, 2) > 0
+			string got = PickFromCsv(nb)
+			if got != ""
+				return got
+			endif
+		endif
+	endif
+	string csv
+	if kind == "embrace"
+		csv = "OARE_GentleEmbrace,OARE_StandingEmbraceCute,OARE_StandingHandOnHeadCuddle,OARE_HugFromBehind,OARE_CuddleFromBehind,OARE_HoldingChinHug,OARE_HeadCaress"
+	elseif kind == "hands"
+		csv = "OARE_StandingHandHolding,OARE_StandingTwoHandsHolding,OARE_HoldHandFromBehind"
+	elseif kind == "carry"
+		csv = "OARE_PrincessCarryEmbrace,OARE_PrincessCarryHandOnFace,OARE_PrincessCarryKiss,OARE_PrincessCarryNeckKiss"
+	elseif kind == "kiss"
+		csv = "OARE_HoldingChinKiss,OARE_StandingTwoHandsHoldingKiss,OARE_OutstretchedArmsKiss,OARE_StandingEmbraceKiss,OARE_HoldingWaistKiss"
+	else
+		return ""
+	endif
+	return PickFromCsv(csv)
+EndFunction
+
+string Function PickFromCsv(string csv)
+	string[] list = StringUtil.Split(csv, ",")
+	int i = Utility.RandomInt(0, list.Length - 1)
+	int n = 0
+	while n < list.Length
+		string f = list[(i + n) % list.Length]
+		if OMetadata.GetName(f) != ""
+			return f
+		endif
+		n += 1
+	endwhile
+	return ""
+EndFunction
+
+string Function PickTender(Actor[] acts, string kind)
+	string[] fixed
+	if kind == "kiss"
+		fixed = new string[4]
+		fixed[0] = "OARE_StandingEmbraceKiss"
+		fixed[1] = "OARE_HoldingWaistKiss"
+		fixed[2] = "OARE_StandingKiss"
+		fixed[3] = "OARE_CheekKiss"
+	else
+		fixed = new string[2]
+		fixed[0] = "OARE_StandingHug"
+		fixed[1] = "OARE_StandingEmbrace"
+	endif
+	string actType = "kissing,frenchkissing"
+	if kind == "hug"
+		actType = "hug,hugging"
+	endif
+	int tries = 0
+	while tries < 10
+		string s = OLibrary.GetRandomSceneWithAnyActionCSV(acts, actType)
+		if s != "" && OMetadata.FindAnyActionCSV(s, SexActions) < 0 && OMetadata.FindAnyActionCSV(s, GropeActions) < 0
+			return s
+		endif
+		tries += 1
+	endwhile
+	int i = Utility.RandomInt(0, fixed.Length - 1)
+	int n = 0
+	while n < fixed.Length
+		string f = fixed[(i + n) % fixed.Length]
+		if OMetadata.GetName(f) != ""
+			return f
+		endif
+		n += 1
+	endwhile
+	if kind == "hug"
+		return PickTender(acts, "kiss")
+	endif
+	return ""
+EndFunction
+
+ObjectReference Function FindBed(ObjectReference center, float radius)
+	ObjectReference b = OFurniture.FindFurnitureOfType("doublebed", center, radius, 200.0)
+	if !b
+		b = OFurniture.FindFurnitureOfType("bed", center, radius, 200.0)
+	endif
+	return b
+EndFunction
+
+; the place decides the scene: at home bed > bench > chair > table, outside a wall > bench > table, else standing
+ObjectReference Function ChooseFurniture(Actor npc)
+	ObjectReference f
+	if player.IsInInterior()
+		f = FindBed(player, 2500.0)
+		if !f
+			f = OFurniture.FindFurnitureOfType("bench", player, 1200.0, 150.0)
+		endif
+		if !f
+			f = OFurniture.FindFurnitureOfType("chair", player, 1000.0, 150.0)
+		endif
+		if !f
+			f = OFurniture.FindFurnitureOfType("table", player, 1000.0, 150.0)
+		endif
+	else
+		f = OFurniture.FindFurnitureOfType("wall", player, 1500.0, 250.0)
+		if !f
+			f = OFurniture.FindFurnitureOfType("bench", player, 1500.0, 250.0)
+		endif
+		if !f
+			f = OFurniture.FindFurnitureOfType("table", player, 1200.0, 250.0)
+		endif
+		if !f
+			f = OFurniture.FindFurnitureOfType("bedroll", player, 1500.0, 250.0)
+		endif
+	endif
+	return f
+EndFunction
+
+Function StartScene(Actor npc, string kind, ObjectReference furn)
+	if OActor.IsInOStim(player) || OActor.IsInOStim(npc)
+		HB_Core.SetBusy(false)
+		return
+	endif
+	npc.SetDontMove(false)   ; out of the conversation lock - OStim positions her now
+	; OStim puts everyone back where they stood before the scene - so she comes over first,
+	; otherwise she would vanish back across the room the moment the kiss ends
+	if !furn && kind != "sex" && kind != "cuddle" && npc.GetDistance(player) > 220.0
+		if !Approach(npc, player, 110.0)
+			; never pull her across the room into the scene: if she cannot reach you, there is no scene
+			HB_Core.TestReport("scene " + kind + ": she could not come over, distance " + npc.GetDistance(player) + " - no scene")
+			HB_Core.SetBusy(false)
+			ReleaseHold(npc, "watchdog")
+			Lock(npc, false)
+			return
+		endif
+	endif
+	; during the animation she belongs to OStim alone (our package off, so no idle of hers - applause, a wave - breaks
+	; into it); Heartbound still owns her: right after the scene Linger takes her back until she has said goodbye
+	; she stays held (still package) until OStim has really taken her - see OnOStimStart; otherwise
+	; her own day package walks her off in the ~2 s OStim needs to build the scene
+	Actor[] acts = new Actor[2]
+	acts[0] = player
+	acts[1] = npc
+	int b
+	if kind == "kiss" || kind == "hug" || kind == "embrace" || kind == "hands" || kind == "carry"
+		string s = MyScene(kind)   ; the player's own choice first (Settings > Choose scenes)
+		if s == "" && kind != "hug" && (kind != "kiss" || Utility.RandomInt(0, 1) == 0)
+			s = PickNamed(kind, player.GetActorBase().GetSex() == 1 && npc.GetActorBase().GetSex() == 1)
+		endif
+		if s == ""
+			string base = kind
+			if kind != "kiss"
+				base = "hug"
+			endif
+			s = PickTender(acts, base)
+		endif
+		if s == ""
+			HB_Core.Note(npc, "no_scene")
+			npc.ClearLookAt()
+			HB_Core.SetBusy(false)
+			ReleaseHold(npc, "watchdog")   ; no scene after all: the kept hold ends here
+			return
+		endif
+		HB_Core.TestReport("tender " + kind + " -> " + s)
+		b = OThreadBuilder.Create(acts)
+		OThreadBuilder.SetStartingAnimation(b, s)
+		OThreadBuilder.NoUndressing(b)
+		OThreadBuilder.NoFurniture(b)
+		OThreadBuilder.NoAutoMode(b)   ; tender stays tender: no drifting into other scenes
+		OThreadBuilder.SetDuration(b, Utility.RandomFloat(14.0, 20.0))
+	elseif kind == "dance"
+		; Heartbound Animations: the romantic ballroom dances (tag "heartbound", stand-alone scenes)
+		string s = MyScene("dance")
+		if s == ""
+			s = OLibrary.GetRandomSceneWithAllSceneTagsCSV(acts, "dance,heartbound")
+		endif
+		if s == ""
+			s = OLibrary.GetRandomSceneWithAllSceneTagsCSV(acts, "dance,romantic")
+		endif
+		if s == ""
+			HB_Core.Note(npc, "no_dance")
+			HB_Core.SetBusy(false)
+			ReleaseHold(npc, "watchdog")   ; no scene after all: the kept hold ends here
+			return
+		endif
+		b = OThreadBuilder.Create(acts)
+		OThreadBuilder.SetStartingAnimation(b, s)
+		OThreadBuilder.NoUndressing(b)
+		OThreadBuilder.NoFurniture(b)
+		OThreadBuilder.NoAutoMode(b)
+		OThreadBuilder.SetDuration(b, Utility.RandomFloat(35.0, 50.0))
+	elseif kind == "cuddle"
+		string ftype = "bed"
+		if furn
+			ftype = OFurniture.GetFurnitureType(furn)
+		endif
+		string s = ""
+		; the player's own cuddle scene - it may need a bed or bench of its own
+		string mine = HB_Core.UserScene("cuddle")
+		if mine != ""
+			string[] parts = StringUtil.Split(mine, "|")
+			if OMetadata.GetName(parts[0]) != ""
+				if parts.Length < 2
+					s = parts[0]
+					furn = None
+				elseif furn && OFurniture.GetFurnitureType(furn) == parts[1]
+					s = parts[0]
+				else
+					ObjectReference f2 = OFurniture.FindFurnitureOfType(parts[1], player, 2500.0, 200.0)
+					if f2
+						s = parts[0]
+						furn = f2
+					endif
+				endif
+			endif
+			HB_Core.TestReport("my cuddle scene " + mine + " -> " + s)
+		endif
+		if s == ""
+			s = OLibrary.GetRandomFurnitureSceneWithAnyActionCSV(acts, ftype, "cuddling,spooning")
+		endif
+		if s == "" && ftype != "bed"
+			s = OLibrary.GetRandomFurnitureSceneWithAnyActionCSV(acts, "bed", "cuddling,spooning")
+		endif
+		if s == ""
+			s = OLibrary.GetRandomSceneWithAnyActionCSV(acts, "cuddling,spooning")
+			furn = None
+		endif
+		if s == ""
+			HB_Core.Note(npc, "no_scene")
+			HB_Core.SetBusy(false)
+			ReleaseHold(npc, "watchdog")   ; no scene after all: the kept hold ends here
+			return
+		endif
+		b = OThreadBuilder.Create(acts)
+		if furn
+			OThreadBuilder.SetFurniture(b, furn)
+		else
+			OThreadBuilder.NoFurniture(b)
+		endif
+		OThreadBuilder.SetStartingAnimation(b, s)
+		if !furn || !IsBed(furn)
+			OThreadBuilder.NoUndressing(b)   ; in bed armor comes off (OStim undresses and dresses again afterwards) - standing or on a bench you stay dressed
+		endif
+		HB_Core.TestReport("cuddle undress " + (furn && IsBed(furn)))
+		OThreadBuilder.SetDuration(b, 45.0)
+	else
+		if !furn
+			furn = ChooseFurniture(npc)
+		endif
+		b = OThreadBuilder.Create(acts)
+		if furn
+			OThreadBuilder.SetFurniture(b, furn)
+		else
+			OThreadBuilder.NoFurniture(b)
+		endif
+		; who leads - only matters for two women (OStim decides the rest)
+		int role = HB_Core.GetSetting("ffRole")
+		if role > 0 && player.GetActorBase().GetSex() == 1 && npc.GetActorBase().GetSex() == 1
+			Actor[] dom = new Actor[1]
+			if role == 1
+				dom[0] = npc
+			else
+				dom[0] = player
+			endif
+			OThreadBuilder.SetDominantActors(b, dom)
+		endif
+	endif
+	OThreadBuilder.SetMetadataCSV(b, "herzensband,hb_" + kind)
+	ApplyCameraDefault()
+	ourKind = kind
+	ourPartner = npc
+	ourFurn = furn
+	; OStim would ask "who else joins?" and "dom or sub?" - Heartbound already knows (all restored when the scene ends)
+	QuietOStim(npc)
+	ourThread = OThreadBuilder.Start(b)
+	HB_Core.TestReport("scene " + kind + " thread " + ourThread)
+	if ourThread < 0
+		ourKind = ""
+		RestoreOStim()
+		HB_Core.Note(npc, "no_scene")
+		HB_Core.SetBusy(false)
+		ReleaseHold(npc, "watchdog")   ; no scene after all: the kept hold ends here
+		return
+	endif
+	; tender scenes and dances end when their time is up - even if a scene has no natural end
+	if kind != "sex" && kind != "cuddle"
+		watchThread = ourThread
+		if kind == "dance"
+			RegisterForSingleUpdate(55.0)
+		else
+			RegisterForSingleUpdate(24.0)
+		endif
+	endif
+	; Heartbound leads intimate scenes itself: OStim's auto mode, no picking by hand
+	if kind == "sex" && HB_Core.GetSetting("sexAuto")
+		Utility.Wait(1.0)
+		OThread.StartAutoMode(ourThread)
+	endif
+EndFunction
+
+Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
+	if afThread as int != 0
+		return
+	endif
+	HB_Core.TestReport("ostim thread start, our kind '" + ourKind + "' scene " + OJSON.GetScene(asJson))
+	if holdNpc && ourKind != ""
+		SuspendHold(holdNpc)   ; now OStim has her: hand over, Linger takes her back after the scene
+	endif
+	HB_Core.SetInScene(true)
+	povMode = false
+	Actor[] acts = OJSON.GetActors(asJson)
+	int lvl = 2
+	if ourKind == "kiss" || ourKind == "hug" || ourKind == "cuddle" || ourKind == "embrace" || ourKind == "hands" || ourKind == "carry" || ourKind == "dance"
+		lvl = 1
+	endif
+	int i = 0
+	while i < acts.Length
+		if acts[i] && acts[i] != player
+			HB_Core.ReportIntimacy(acts[i], lvl)
+		endif
+		i += 1
+	endwhile
+	int cam = HB_Core.GetSetting("camDefault")
+	if cam == 0
+		return   ; OStim's own camera
+	endif
+	HB_Core.TestReport("camera setting " + cam + " partner " + ourPartner)
+	if cam == 2
+		Utility.Wait(1.5)
+		SetPov(true)
+	else
+		HB_Core.FrameScene(ourPartner)   ; waits for OStim's free camera; does nothing without one
+	endif
+EndEvent
+
+Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
+	if afThread as int != 0
+		return
+	endif
+	HB_Core.TestReport("ostim thread end, our kind '" + ourKind + "'")
+	RestoreOStim()
+	HB_Core.EndSceneCamera()
+	HB_Core.SetInScene(false)
+	if povMode
+		povMode = false
+	endif
+	string kind = ourKind
+	Actor partner = ourPartner
+	ObjectReference furn = ourFurn
+	if afThread as int != ourThread || kind == ""
+		; a scene started by someone else (OStim hotkey, other mods): count it for everyone involved
+		kind = "sex"
+		partner = None
+		Actor[] acts = OJSON.GetActors(asJson)
+		int i = 0
+		while i < acts.Length
+			if acts[i] && acts[i] != player
+				HB_Core.SceneEnded(acts[i], "sex")
+			endif
+			i += 1
+		endwhile
+	endif
+	ourThread = -1
+	ourKind = ""
+	if partner
+		if kind == "sex"
+			HB_Core.SceneEnded(partner, "sex")
+			if meetSex
+				meetSex = false
+				HB_Core.SceneEnded(partner, "meeting")
+			endif
+		elseif kind == "cuddle"
+			HB_Core.SceneEnded(partner, "cuddle")
+		endif
+		; in bed afterwards: fall asleep together?
+		if furn && (kind == "sex" || kind == "cuddle") && IsBed(furn)
+			Utility.Wait(2.0)
+			string q = "sleep_after"
+			if kind == "cuddle"
+				q = "sleep_cuddle"
+			endif
+			int mode = HB_Core.GetSetting("sleepAfter")
+			bool aftercare = Game.GetModByName("TMS_ImmersiveAftermath.esp") != 255
+			if mode == 1 || (mode == 0 && (!aftercare || kind == "cuddle"))
+				ourFurn = furn
+				partner.SetLookAt(player)
+				HB_Core.Say(partner, "bed_after")
+				if HB_Core.Ask(partner, q)
+					return   ; busy stays until the answer
+				endif
+			endif
+		endif
+		Linger(partner, kind)
+	endif
+	if !OActor.IsInOStim(player)   ; a new scene may have begun while she lingered
+		HB_Core.SetBusy(false)
+	endif
+EndEvent
+
+; afterwards she stays a moment with you, says something, says goodbye - only then her day goes on
+Function Linger(Actor npc, string kind)
+	if !npc || npc.IsDead() || npc.IsInCombat()
+		return
+	endif
+	float secs = Utility.RandomFloat(10.0, 16.0)
+	string line = "after_tender"
+	if kind == "dance"
+		line = "after_dance"
+	elseif kind == "sex"
+		secs = Utility.RandomFloat(18.0, 26.0)
+		line = "after_sex"
+	elseif kind == "dinner"
+		secs = Utility.RandomFloat(12.0, 18.0)
+		line = ""
+	endif
+	npc.SetLookAt(player)
+	if holdNpc == npc
+		Hold(npc)   ; ours again after the animation, until goodbye
+	endif
+	Lock(npc, true)   ; she stays beside you, facing you - no idle wandering off
+	HB_Core.TestReport("linger " + kind + " " + secs + " s, she stands " + npc.GetDistance(player) + " away")
+	float t = 0.0
+	bool said = false
+	while t < secs && !npc.IsInCombat() && !player.IsInCombat() && npc.GetDistance(player) < 600.0 && !OActor.IsInOStim(npc)
+		Utility.Wait(1.0)
+		t += 1.0
+		if !said && line != "" && t >= 2.0
+			HB_Core.Say(npc, line)
+			said = true
+		endif
+	endwhile
+	if !OActor.IsInOStim(npc) && !npc.IsInCombat() && npc.GetDistance(player) < 600.0
+		HB_Core.Say(npc, "farewell")
+		Utility.Wait(2.5)
+	endif
+	Lock(npc, false)
+	npc.ClearLookAt()
+	ReleaseHold(npc, "goodbye said")
+	npc.EvaluatePackage()
+	HB_Core.TestReport("linger done after " + t + " s")
+EndFunction
+
+bool Function IsBed(ObjectReference f)
+	string t = OFurniture.GetFurnitureType(f)
+	return t == "bed" || t == "doublebed" || t == "singlebed" || t == "bedroll"
+EndFunction
+
+; ------------------------------------------------------------------ camera (free camera by default, POV on the Herzensband key)
+GlobalVariable Function OStimGlobal(int id)
+	return Game.GetFormFromFile(id, "OStim.esp") as GlobalVariable
+EndFunction
+
+Function ApplyCameraDefault()
+	int cam = HB_Core.GetSetting("camDefault")
+	GlobalVariable useFree = OStimGlobal(0xDDE)
+	if useFree && (cam == 1 || cam == 2)
+		useFree.SetValue(1.0)
+	endif
+EndFunction
+
+Function SetPov(bool pov)
+	if pov == povMode
+		return
+	endif
+	povMode = pov
+	if pov
+		HB_Core.EndSceneCamera()   ; leave Heartbound's free camera
+		Utility.Wait(0.4)
+		Game.ForceFirstPerson()
+		HB_Core.Note(None, "cam_pov")
+	else
+		Game.ForceThirdPerson()
+		Utility.Wait(0.3)
+		HB_Core.FrameScene(ourPartner)   ; back to the free camera on the couple
+		HB_Core.Note(None, "cam_free")
+	endif
+EndFunction
+
+Function ToggleCamera()
+	if OActor.IsInOStim(player)
+		SetPov(!povMode)
+	endif
+EndFunction
+
+; ------------------------------------------------------------------ gifts
+Function DoGift(Actor npc)
+	giftAlias.ForceRefTo(npc)
+	npc.ShowGiftMenu(true, None, false, false)
+	Utility.Wait(0.2)
+	giftAlias.Clear()
+	HB_Core.GiftDone(npc)
+EndFunction
+
+Function NpcGivesGift(Actor npc)
+	int roll = Utility.RandomInt(0, 99)
+	int id
+	if roll < 25
+		int r = Utility.RandomInt(0, 3)
+		if r == 0
+			id = 0x3B97C   ; silver ring
+		elseif r == 1
+			id = 0x9171B   ; silver necklace
+		elseif r == 2
+			id = 0x1CF2B   ; gold ring
+		else
+			id = 0x87835   ; gold necklace with gems
+		endif
+	elseif roll < 65
+		int r = Utility.RandomInt(0, 4)
+		if r == 0
+			id = 0x45C28   ; lavender
+		elseif r == 1
+			id = 0x77E1C   ; blue mountain flower
+		elseif r == 2
+			id = 0x77E1D   ; red mountain flower
+		elseif r == 3
+			id = 0x77E1E   ; purple mountain flower
+		else
+			id = 0x889A2   ; dragon's tongue
+		endif
+	else
+		int r = Utility.RandomInt(0, 2)
+		if r == 0
+			id = 0x64B3D   ; sweet roll
+		elseif r == 1
+			id = 0x64B38   ; honey nut treat
+		else
+			id = 0xC5349   ; alto wine
+		endif
+	endif
+	Form gift = Game.GetForm(id)
+	; one in three: a romantic Heartbound gift instead (rose, pralines, letter, locket)
+	if Utility.RandomInt(0, 99) < 35
+		int h = Utility.RandomInt(0, 9)
+		int hid = 0x810
+		if h >= 4 && h < 7
+			hid = 0x811
+		elseif h == 7 || h == 8
+			hid = 0x812
+		elseif h == 9
+			hid = 0x814
+		endif
+		Form hf = Game.GetFormFromFile(hid, "Herzensband.esp")
+		if hf
+			gift = hf
+		endif
+	endif
+	HB_Core.Say(npc, "npcgift")
+	player.AddItem(gift, 1)
+	HB_Core.Attempt(npc, "i_gift")
+EndFunction
+
+; ------------------------------------------------------------------ gestures (Fable style)
+Function DoGesture(string kind)
+	int idleId = 0x3EA32   ; wave
+	if kind == "dance"
+		idleId = 0xF7C8A
+	elseif kind == "bow"
+		idleId = 0xD8734
+	elseif kind == "laugh"
+		idleId = 0x75C5F
+	elseif kind == "salute"
+		idleId = 0xB240C
+	endif
+	if kind == "wink"
+		; a wink is the face only: left eye closes for a moment, a little smile
+		MfgConsoleFunc.SetPhonemeModifier(player, 1, 0, 100)
+		MfgConsoleFunc.SetPhonemeModifier(player, 1, 13, 40)
+		Utility.Wait(0.7)
+		MfgConsoleFunc.SetPhonemeModifier(player, 1, 0, 0)
+		Utility.Wait(1.0)
+		MfgConsoleFunc.SetPhonemeModifier(player, 1, 13, 0)
+		HB_Core.Gesture(kind)
+		return
+	endif
+	if kind == "kisshand"
+		; lips pursed while the hand goes up
+		MfgConsoleFunc.SetPhonemeModifier(player, 0, 12, 80)
+	endif
+	bool played = player.PlayIdle(Game.GetForm(idleId) as Idle)
+	if !played && kind == "salute"
+		played = player.PlayIdle(Game.GetForm(0xD8734) as Idle)   ; no salute possible right now: a bow instead
+	endif
+	HB_Core.TestReport("gesture " + kind + " idle " + idleId + " played " + played)
+	Utility.Wait(2.0)
+	if kind == "kisshand"
+		MfgConsoleFunc.SetPhonemeModifier(player, 0, 12, 0)
+	endif
+	HB_Core.Gesture(kind)
+	if kind == "dance"
+		Utility.Wait(4.0)
+		player.PlayIdle(Game.GetForm(0x86840) as Idle)
+	endif
+EndFunction
+
+; ------------------------------------------------------------------ bed (Go To Bed: lying down without sleeping)
+Function OnPlayerFurniture(ObjectReference f)
+	if !f || !HB_Core.GetSetting("bed")
+		HB_Core.SetBusy(false)
+		return
+	endif
+	string t = OFurniture.GetFurnitureType(f)
+	if !(t == "doublebed" || t == "bed" || (t == "singlebed" && !HB_Core.GetSetting("bedDoubleOnly")) || (t == "bedroll" && !HB_Core.GetSetting("bedDoubleOnly")))
+		HB_Core.SetBusy(false)
+		return
+	endif
+	Utility.Wait(Utility.RandomFloat(3.0, 7.0))
+	if player.GetSitState() == 0
+		HB_Core.SetBusy(false)
+		return
+	endif
+	Actor[] partners = HB_Core.GetBedPartners()
+	int i = 0
+	while i < partners.Length
+		Actor npc = partners[i]
+		if npc && !OActor.IsInOStim(npc) && npc.Is3DLoaded()
+			ourFurn = f
+			npc.SetLookAt(player)
+			if Approach(npc, f, 180.0) && player.GetSitState() != 0
+				if !HB_Core.Ask(npc, "bed_join")
+					FinishInitiative(npc, "bed_join", "a")
+				endif
+				return
+			endif
+			npc.ClearLookAt()
+		endif
+		i += 1
+	endwhile
+	HB_Core.SetBusy(false)
+EndFunction
+
+Function SleepTogether(Actor npc, bool untilMorning)
+	ImageSpaceModifier fade = Game.GetForm(0xF756D) as ImageSpaceModifier
+	ImageSpaceModifier hold = Game.GetForm(0xF756E) as ImageSpaceModifier
+	ImageSpaceModifier back = Game.GetForm(0xF756F) as ImageSpaceModifier
+	GlobalVariable gameHour = Game.GetForm(0x38) as GlobalVariable
+	fade.Apply()
+	Utility.Wait(2.2)
+	fade.PopTo(hold)
+	float h = gameHour.GetValue()
+	float add = 8.0
+	if untilMorning
+		add = 31.0 - h
+		if add > 24.0
+			add -= 24.0
+		endif
+		if add < 3.0
+			add = 3.0
+		endif
+	endif
+	gameHour.SetValue(h + add)
+	player.RestoreActorValue("Health", 10000.0)
+	player.RestoreActorValue("Magicka", 10000.0)
+	player.RestoreActorValue("Stamina", 10000.0)
+	Spell comfort = Game.GetForm(0xCDA1D) as Spell
+	if comfort
+		comfort.Cast(player, player)
+	endif
+	HB_Core.SceneEnded(npc, "night")
+	Utility.Wait(1.5)
+	hold.PopTo(back)
+	Utility.Wait(1.0)
+	HB_Core.Note(npc, "lovers_comfort")
+	HB_Core.Say(npc, "morning")
+	npc.ClearLookAt()
+	HB_Core.SetBusy(false)
+EndFunction
+
+Event OnSleepStop(bool abInterrupted)
+	; normal sleep (wait menu in bed with Go To Bed): a partner close by makes it a night together
+	if abInterrupted || player.GetSitState() == 0
+		return
+	endif
+	Actor[] partners = HB_Core.GetBedPartners()
+	if partners.Length > 0 && partners[0] && partners[0].GetDistance(player) < 800.0 && HB_Core.GetStage(partners[0]) >= 4
+		Spell comfort = Game.GetForm(0xCDA1D) as Spell
+		if comfort
+			comfort.Cast(player, player)
+		endif
+		HB_Core.SceneEnded(partners[0], "night")
+		HB_Core.Say(partners[0], "morning")
+	endif
+EndEvent
+
+; ------------------------------------------------------------------ meetings (the NPC picks the place; quest marker leads there)
+Function SetupMeeting(Actor npc, int type)
+	if !npc
+		return
+	endif
+	ObjectReference spot = None
+	string place = ""
+	if type == 1
+		spot = HB_Core.FindHomeDoor(npc)
+		if spot
+			Location l = spot.GetCurrentLocation()
+			if l
+				place = l.GetName()
+			endif
+		else
+			type = 0
+		endif
+	endif
+	if type == 0
+		spot = FindOutsideSpot(npc)
+		Location l = spot.GetCurrentLocation()
+		if l
+			place = l.GetName()
+		endif
+	endif
+	HB_Core.SetMeetingSpot(npc, spot, place, type)
+	StartMeetQuest(npc, spot, type)
+	if type == 1
+		HB_Core.Say(npc, "meet_home")
+	else
+		HB_Core.Say(npc, "meet_wait")
+	endif
+EndFunction
+
+; a lean spot at a house wall, a bit away from the busy places
+ObjectReference Function FindOutsideSpot(Actor npc)
+	ObjectReference center = player
+	if player.IsInInterior()
+		center = npc
+	endif
+	ObjectReference best = None
+	if !center.IsInInterior()
+		ObjectReference[] all = OFurniture.FindFurniture(2, center, 6000.0, 0.0)
+		int i = 0
+		int found = 0
+		while i < all.Length
+			if all[i] && OFurniture.GetFurnitureType(all[i]) == "wall"
+				float d = all[i].GetDistance(center)
+				if d > 1200.0
+					found += 1
+					if !best || Utility.RandomInt(0, found - 1) == 0
+						best = all[i]
+					endif
+				elseif !best
+					best = all[i]
+				endif
+			endif
+			i += 1
+		endwhile
+	endif
+	if best
+		return best
+	endif
+	; nothing suitable: right here
+	return npc.PlaceAtMe(Game.GetForm(0x3B), 1, true)
+EndFunction
+
+Function StartMeetQuest(Actor npc, ObjectReference spot, int type)
+	if !meetQ
+		return
+	endif
+	if meetQ.IsRunning()
+		meetQ.Stop()
+		Utility.Wait(0.3)
+	endif
+	SetDateMode(0, None)
+	meetQ.Start()
+	(meetQ.GetAliasById(0) as ReferenceAlias).ForceRefTo(npc)
+	if spot
+		(meetQ.GetAliasById(1) as ReferenceAlias).ForceRefTo(spot)
+	endif
+	if type == 1
+		meetQ.SetObjectiveDisplayed(20, true)
+	else
+		meetQ.SetObjectiveDisplayed(10, true)
+	endif
+	meetQ.SetActive(true)
+EndFunction
+
+Function StopMeetQuest(Actor npc)
+	if meetQ && meetQ.IsRunning()
+		meetQ.SetObjectiveCompleted(10, true)
+		meetQ.SetObjectiveCompleted(20, true)
+		meetQ.Stop()
+	endif
+	SetDateMode(0, None)
+	if npc
+		npc.SetDontMove(false)
+		HB_Core.OpenHome(npc, false)
+	endif
+EndFunction
+
+; ------------------------------------------------------------------ date AI packages (Herzensband.esp)
+; while she is in the Date alias of the meet quest, HB_DateMode picks her package:
+; 0 her normal day, 1 wait at the spot, 2 follow you, 3 sleep near the bed marker, 4 stay close at the spot
+Function SetDateMode(int m, ObjectReference at)
+	GlobalVariable g = Game.GetFormFromFile(0x802, "Herzensband.esp") as GlobalVariable
+	if !g
+		return
+	endif
+	if at
+		ObjectReference mk = Game.GetFormFromFile(0x804, "Herzensband.esp") as ObjectReference
+		if m == 3
+			mk = Game.GetFormFromFile(0x805, "Herzensband.esp") as ObjectReference
+		endif
+		if mk
+			mk.MoveTo(at)
+		endif
+	endif
+	g.SetValue(m)
+	Actor npc = None
+	if meetQ && meetQ.IsRunning()
+		npc = (meetQ.GetAliasById(0) as ReferenceAlias).GetActorReference()
+	endif
+	if npc
+		npc.EvaluatePackage()
+	endif
+EndFunction
+
+Function RefreshMeetQuest()
+	; after loading: quest and DLL must agree
+	Actor npc = HB_Core.GetMeetingActor()
+	int st = HB_Core.GetMeetingState()
+	if st == 0 || !npc
+		if meetQ && meetQ.IsRunning()
+			meetQ.Stop()
+		endif
+		return
+	endif
+	if meetQ && !meetQ.IsRunning()
+		StartMeetQuest(npc, HB_Core.GetMeetingSpot(), HB_Core.GetMeetingType())
+	endif
+EndFunction
+
+Function PrepareMeeting(Actor npc)
+	if !npc
+		return
+	endif
+	if HB_Core.GetMeetingType() == 1
+		; at home: she goes home by herself at night - leave the doors open for you
+		HB_Core.OpenHome(npc, true)
+		if !HB_Core.IsAtHome(npc) && !npc.Is3DLoaded()
+			; unseen: she is simply already home (inside, behind her door)
+		endif
+		return
+	endif
+	ObjectReference spot = HB_Core.GetMeetingSpot()
+	if !spot
+		return
+	endif
+	; she leaves whatever she was doing: the alias package sends her to the spot and keeps her there
+	if !npc.Is3DLoaded() || npc.GetParentCell() != spot.GetParentCell() && npc.GetDistance(player) > 4000.0
+		npc.MoveTo(spot, 120.0, 0.0, 0.0)
+	endif
+	SetDateMode(1, spot)
+EndFunction
+
+ObjectReference Function MeetingFurniture(Actor npc)
+	if HB_Core.GetMeetingType() == 1
+		ObjectReference f = npc.GetFurnitureReference()
+		if f && IsBed(f)
+			return f
+		endif
+		return FindBed(npc, 2500.0)
+	endif
+	ObjectReference spot = HB_Core.GetMeetingSpot()
+	if spot && OFurniture.GetFurnitureType(spot) == "wall"
+		return spot
+	endif
+	return ChooseFurniture(npc)
+EndFunction
+
+Function ReleaseMeeting(Actor npc)
+	StopMeetQuest(npc)
+	if npc
+		npc.EvaluatePackage()
+	endif
+EndFunction
+
+; ------------------------------------------------------------------ ORomance import
+Function ImportORomance(bool verbose)
+	Form[] objs = StorageUtil.debug_AllFloatObjs()
+	int n = 0
+	int i = 0
+	while i < objs.Length
+		Actor a = objs[i] as Actor
+		if a && a != player
+			float love = StorageUtil.GetFloatValue(a, "or_k_love", 0.0)
+			float like = StorageUtil.GetFloatValue(a, "or_k_li", 0.0) - StorageUtil.GetFloatValue(a, "or_k_di", 0.0)
+			float hate = StorageUtil.GetFloatValue(a, "or_k_hate", 0.0)
+			int part = StorageUtil.GetIntValue(a, "or_k_part", 0)
+			if love != 0.0 || like != 0.0 || part == 1
+				HB_Core.ImportORomance(a, love, part, like, hate)
+				n += 1
+			endif
+		endif
+		i += 1
+	endwhile
+	objs = StorageUtil.debug_AllIntObjs()
+	i = 0
+	while i < objs.Length
+		Actor a = objs[i] as Actor
+		if a && a != player && StorageUtil.GetIntValue(a, "or_k_part", 0) == 1
+			HB_Core.ImportORomance(a, StorageUtil.GetFloatValue(a, "or_k_love", 0.0), 1, 0.0, 0.0)
+			n += 1
+		endif
+		i += 1
+	endwhile
+	HB_Core.MarkImported()
+	if verbose || n > 0
+		if n > 0
+			HB_Core.Note(None, "imported")
+		else
+			HB_Core.Note(None, "import_none")
+		endif
+	endif
+EndFunction
+
+; ------------------------------------------------------------------ self-test (console: cgf "HB_Core.SelfTest" 0)
+Function Rep(string t)
+	HB_Core.TestReport(t)
+EndFunction
+
+string Function RefInfo(ObjectReference r)
+	if !r
+		return "none"
+	endif
+	return OFurniture.GetFurnitureType(r) + " at " + (r.GetDistance(player) as int) + " units"
+EndFunction
+
+Event OnHBTest(string asEvent, string asArg, float afNum, Form akSender)
+	Actor npc = akSender as Actor
+	Rep("script alive, DLL version " + HB_Core.GetVersion() + ", meet quest " + (meetQ != None) + ", gift alias " + (giftAlias != None))
+	Rep("interior " + player.IsInInterior() + ", location " + player.GetCurrentLocation())
+	Rep("furniture: doublebed " + RefInfo(OFurniture.FindFurnitureOfType("doublebed", player, 4000.0, 0.0)) + " | bed " + RefInfo(OFurniture.FindFurnitureOfType("bed", player, 4000.0, 0.0)) + " | wall " + RefInfo(OFurniture.FindFurnitureOfType("wall", player, 6000.0, 0.0)) + " | bench " + RefInfo(OFurniture.FindFurnitureOfType("bench", player, 4000.0, 0.0)))
+	Rep("OStim free cam key " + OStimGlobal(0xDEC).GetValueInt() + ", use free cam " + OStimGlobal(0xDDE).GetValueInt())
+	if !npc
+		Rep("no NPC nearby - scene checks skipped")
+		return
+	endif
+	Actor[] acts = new Actor[2]
+	acts[0] = player
+	acts[1] = npc
+	Rep("NPC " + npc.GetDisplayName() + " stage " + HB_Core.GetStage(npc) + " home door " + HB_Core.FindHomeDoor(npc) + " at home " + HB_Core.IsAtHome(npc))
+	Rep("kiss scene: " + PickTender(acts, "kiss") + " | hug scene: " + PickTender(acts, "hug"))
+	Rep("cuddle in bed: " + OLibrary.GetRandomFurnitureSceneWithAnyActionCSV(acts, "bed", "cuddling,spooning") + " | standing cuddle: " + OLibrary.GetRandomSceneWithAnyActionCSV(acts, "cuddling,spooning"))
+	Rep("date AI: mode global " + (Game.GetFormFromFile(0x802, "Herzensband.esp") != None) + ", spot marker " + (Game.GetFormFromFile(0x804, "Herzensband.esp") != None) + ", packages " + (Game.GetFormFromFile(0x806, "Herzensband.esp") != None) + "/" + (Game.GetFormFromFile(0x809, "Herzensband.esp") != None))
+	Rep("wall sex: " + OLibrary.GetRandomFurnitureSceneWithAnyActionCSV(acts, "wall", SexActions) + " | bench sex: " + OLibrary.GetRandomFurnitureSceneWithAnyActionCSV(acts, "bench", SexActions))
+	Rep("outside spot would be: " + RefInfo(FindOutsideSpot(npc)))
+	if asArg == "scene"
+		HB_Core.SetBusy(true)
+		StartScene(npc, "kiss", None)
+		Rep("kiss started, thread " + ourThread)
+	endif
+EndEvent
+
+; ------------------------------------------------------------------ a rejected companion leaves
+Function LeaveFollower(Actor npc)
+	if !npc
+		return
+	endif
+	Quest df = Game.GetForm(0x750BA) as Quest
+	if df
+		int i = 0
+		int n = df.GetNumAliases()
+		while i < n
+			ReferenceAlias ra = df.GetNthAlias(i) as ReferenceAlias
+			if ra && ra.GetActorReference() == npc
+				ra.Clear()
+				GlobalVariable cnt = Game.GetForm(0xBCC98) as GlobalVariable
+				if cnt
+					cnt.SetValue(0)
+				endif
+			endif
+			i += 1
+		endwhile
+	endif
+	npc.SetPlayerTeammate(false)
+	Faction ff = Game.GetForm(0x5C84E) as Faction
+	if ff
+		npc.RemoveFromFaction(ff)
+	endif
+	npc.SetActorValue("WaitingForPlayer", 0)
+	npc.EvaluatePackage()
+EndFunction
+
+; ------------------------------------------------------------------ dinner date at the inn
+Function DinnerDate(Actor npc)
+	if !npc || !meetQ || HB_Core.GetMeetingState() != 0
+		HB_Core.TestReport("dinner skipped: meeting state " + HB_Core.GetMeetingState())
+		return
+	endif
+	HB_Core.TestReport("dinner start")
+	if meetQ.IsRunning()
+		meetQ.Stop()
+		Utility.Wait(0.3)
+	endif
+	meetQ.Start()
+	HB_Core.TestReport("dinner quest running " + meetQ.IsRunning())
+	(meetQ.GetAliasById(0) as ReferenceAlias).ForceRefTo(npc)
+	SetDateMode(4, player)
+	HB_Core.TestReport("dinner date mode set")
+	; pay for the meal if you can
+	MiscObject gold = Game.GetForm(0xF) as MiscObject
+	if player.GetItemCount(gold) >= 20
+		player.RemoveItem(gold, 20, true)
+	endif
+	; she takes a seat near you
+	float waited = 0.0
+	while waited < 20.0 && npc.GetSitState() != 3
+		Utility.Wait(1.0)
+		waited += 1.0
+	endwhile
+	HB_Core.TestReport("dinner seated " + (npc.GetSitState() == 3) + " after " + waited)
+	Utility.Wait(4.0)
+	ImageSpaceModifier fadeIn = Game.GetForm(0xF756D) as ImageSpaceModifier
+	ImageSpaceModifier hold = Game.GetForm(0xF756E) as ImageSpaceModifier
+	ImageSpaceModifier back = Game.GetForm(0xF756F) as ImageSpaceModifier
+	if fadeIn
+		fadeIn.Apply()
+		Utility.Wait(1.8)
+		fadeIn.PopTo(hold)
+	endif
+	HB_Core.TestReport("dinner faded " + (fadeIn != None))
+	; the date counts before the clock moves: other mods (needs, exhaustion) may open a message box after the time skip
+	HB_Core.SceneEnded(npc, "dinner")
+	GlobalVariable hour = Game.GetForm(0x38) as GlobalVariable
+	hour.SetValue(hour.GetValue() + 1.5)
+	player.RestoreActorValue("Health", 200.0)
+	player.RestoreActorValue("Stamina", 200.0)
+	Utility.WaitMenuMode(1.0)
+	if hold
+		hold.PopTo(back)
+	endif
+	HB_Core.TestReport("dinner done, sat=" + (npc.GetSitState() == 3) + " waited " + waited)
+	Linger(npc, "dinner")
+	if meetQ.IsRunning() && HB_Core.GetMeetingState() == 0
+		meetQ.Stop()
+	endif
+	SetDateMode(0, None)
+EndFunction
+
+; ------------------------------------------------------------------ life together: follow me, live with me
+Quest Function LifeQ()
+	return Game.GetFormFromFile(0x900, "Herzensband.esp") as Quest
+EndFunction
+
+ObjectReference Function LifeMarker(int slot, int which)   ; 0 house, 1 bed, 2 kitchen
+	return Game.GetFormFromFile(0x910 + slot * 4 + which, "Herzensband.esp") as ObjectReference
+EndFunction
+
+ReferenceAlias Function AliasOf(Actor npc, int fromId, int toId)
+	Quest q = LifeQ()
+	int i = fromId
+	while q && i <= toId
+		ReferenceAlias ra = q.GetAliasById(i) as ReferenceAlias
+		if ra && ra.GetActorReference() == npc
+			return ra
+		endif
+		i += 1
+	endwhile
+	return None
+EndFunction
+
+Function LifeFollow(Actor npc, bool on)
+	Quest q = LifeQ()
+	Faction fol = Game.GetFormFromFile(0x901, "Herzensband.esp") as Faction
+	if !q
+		HB_Core.TestReport("life: quest missing")
+		return
+	endif
+	if !q.IsRunning()
+		q.Start()
+	endif
+	ReferenceAlias mine = AliasOf(npc, 0, 3)
+	if on && !mine
+		int i = 0
+		while i < 4 && !mine
+			ReferenceAlias ra = q.GetAliasById(i) as ReferenceAlias
+			if ra && !ra.GetReference()
+				ra.ForceRefTo(npc)
+				mine = ra
+			endif
+			i += 1
+		endwhile
+		if fol
+			npc.AddToFaction(fol)
+		endif
+	elseif !on
+		if mine
+			mine.Clear()
+		endif
+		if fol
+			npc.RemoveFromFaction(fol)
+		endif
+	endif
+	npc.EvaluatePackage()
+	HB_Core.TestReport("life: " + npc.GetDisplayName() + " follows " + on + " (alias " + (mine != None) + ")")
+EndFunction
+
+Function LifeApply(Actor npc, string act)
+	int[] info = HB_Core.LifeInfo(npc)
+	int slot = info[1]
+	if act == "life_follow" || act == "life_movein"
+		LifeFollow(npc, true)
+		LifeSync(npc)   ; she lives with you: out of the house routine while she is out with you
+	elseif act == "life_unfollow"
+		LifeFollow(npc, false)
+		LifeSync(npc)   ; she lives with you: straight back into the house routine
+	elseif act == "life_relocate"
+		; out of the old house's routine (any slot), she follows you through the tour of the new one
+		ReferenceAlias old = AliasOf(npc, 10, 17)
+		if old
+			old.Clear()
+		endif
+		LifeFollow(npc, true)
+		LifeMarker(slot, 0).MoveTo(player)
+		HB_Core.TestReport("life: " + npc.GetDisplayName() + " moves house - house marker set, slot " + slot)
+	elseif act == "life_home_here"
+		LifeMarker(slot, 0).MoveTo(player)
+		HB_Core.TestReport("life: house marker set, slot " + slot)
+	elseif act == "life_home_bed" || act == "life_home_kitchen"
+		int which = 1
+		if act == "life_home_kitchen"
+			which = 2
+		endif
+		; like My Home Is Your Home: the marker goes where YOU stand - free floor she can walk to. At the furniture's centre it sat
+		; inside the bed's / hearth's collision, her packages walked to a point nobody can reach and Skyrim blocked her way.
+		ObjectReference spot = HB_Core.LifeSpot(npc, which)
+		LifeMarker(slot, which).MoveTo(player)
+		HB_Core.TestReport("life: " + act + " marker at " + spot)
+	elseif act == "life_home_done"
+		; whatever you didn't show her, she found herself (bed and hearth nearest the door you came in by - or the house marker)
+		ObjectReference bed = HB_Core.LifeSpot(npc, 1)
+		ObjectReference hearth = HB_Core.LifeSpot(npc, 2)
+		; she may sleep in your beds - like a vanilla spouse (player home beds belong to PlayerBedOwnership)
+		Faction bedOwners = Game.GetForm(0x000F2073) as Faction
+		if bedOwners
+			npc.AddToFaction(bedOwners)
+			player.AddToFaction(bedOwners)   ; your bed stays yours
+			; a house mod's bed is often owned by you as a person: like a vanilla home it now belongs to the household (you and her)
+			; your house, your bed - whoever the house mod made its owner, it now belongs to the household (you and her)
+			if bed
+				HB_Core.TestReport("life: bed " + bed + " was owned by " + bed.GetActorOwner() + " / " + bed.GetFactionOwner() + " - now the household's")
+				bed.SetFactionOwner(bedOwners)
+			endif
+		endif
+		; what you showed her stays where you stood; only what you didn't show her goes to the spot she found herself
+		if LifeMarker(slot, 1).GetParentCell() != player.GetParentCell()
+			if bed
+				LifeMarker(slot, 1).MoveTo(bed)
+			else
+				LifeMarker(slot, 1).MoveTo(LifeMarker(slot, 0))
+			endif
+		endif
+		if LifeMarker(slot, 2).GetParentCell() != player.GetParentCell()
+			if hearth
+				LifeMarker(slot, 2).MoveTo(hearth)
+			else
+				LifeMarker(slot, 2).MoveTo(LifeMarker(slot, 0))
+			endif
+		endif
+		LifeJob(slot, info[4])
+		LifeFollow(npc, false)
+		ReferenceAlias ra = LifeQ().GetAliasById(10 + slot) as ReferenceAlias
+		if ra
+			ra.ForceRefTo(npc)
+		endif
+		npc.EvaluatePackage()
+		HB_Core.TestReport("life: " + npc.GetDisplayName() + " lives here now, slot " + slot + ", bed " + bed + ", hearth " + hearth + ", job " + info[4])
+	elseif act == "life_job"
+		LifeJob(slot, info[4])
+		npc.EvaluatePackage()
+	elseif StringUtil.Find(act, "life_work:") == 0 || act == "life_quitwork"
+		LifeJob(slot, 0)
+		LifeWork(npc, HB_Core.AtWork(npc))
+	elseif act == "life_moveout"
+		ReferenceAlias ra = AliasOf(npc, 10, 17)
+		if ra
+			ra.Clear()
+		endif
+		Faction bedOwners = Game.GetForm(0x000F2073) as Faction
+		Faction married = Game.GetForm(0x000C6472) as Faction
+		if bedOwners && !(married && npc.IsInFaction(married))
+			npc.RemoveFromFaction(bedOwners)
+		endif
+		LifeFollow(npc, false)
+	endif
+EndFunction
+
+Function LifeJob(int slot, int keeps)
+	GlobalVariable g = Game.GetFormFromFile(0x910 + slot * 4 + 3, "Herzensband.esp") as GlobalVariable
+	if g
+		g.SetValue(keeps)
+	endif
+EndFunction
+
+; her shift: the workplace's own package on top, the person she replaces steps aside
+Function LifeWork(Actor npc, bool on)
+	if !npc
+		return
+	endif
+	Package work = HB_Core.WorkPackage(npc)
+	Actor other = HB_Core.WorkReplaces(npc)
+	if on && work
+		ActorUtil.AddPackageOverride(npc, work, 100)
+		if other && other != npc && !other.IsDisabled()
+			other.DisableNoWait()
+		endif
+	else
+		if work
+			ActorUtil.RemovePackageOverride(npc, work)
+		endif
+		if other && other.IsDisabled()
+			other.EnableNoWait()
+		endif
+		; far away and not loaded: she simply is home - nobody sees her walk across Skyrim
+		int[] info = HB_Core.LifeInfo(npc)
+		if !on && info[0] == 3 && !npc.Is3DLoaded() && info[1] >= 0
+			npc.MoveTo(LifeMarker(info[1], 0))
+		endif
+	endif
+	npc.EvaluatePackage()
+	HB_Core.TestReport("life: " + npc.GetDisplayName() + " work " + on + " package " + work)
+EndFunction
+
+; the safety net: whatever got in the way, put her AI back the way Heartbound says it should be
+Function LifeSync(Actor npc)
+	if !npc || OActor.IsInOStim(npc) || npc.IsInDialogueWithPlayer()
+		return   ; not now - the next check comes in 20 seconds
+	endif
+	Quest q = LifeQ()
+	if !q
+		return
+	endif
+	if !q.IsRunning()
+		q.Start()
+	endif
+	int[] info = HB_Core.LifeInfo(npc)
+	int lstate = info[0]
+	int slot = info[1]
+	bool changed = false
+	bool outWithYou = info.Length > 6 && info[6] == 1   ; she lives with you and is out with you now
+	bool wantFollow = lstate == 1 || (lstate == 2) || (lstate == 3 && outWithYou)
+	ReferenceAlias fol = AliasOf(npc, 0, 3)
+	if wantFollow && !fol
+		LifeFollow(npc, true)
+		changed = true
+	elseif !wantFollow && fol
+		LifeFollow(npc, false)
+		changed = true
+	endif
+	ReferenceAlias res = AliasOf(npc, 10, 17)
+	if lstate == 3 && slot >= 0 && !outWithYou
+		ReferenceAlias want = q.GetAliasById(10 + slot) as ReferenceAlias
+		if res != want
+			if res
+				res.Clear()
+			endif
+			want.ForceRefTo(npc)
+			changed = true
+		endif
+		Faction bedOwners = Game.GetForm(0x000F2073) as Faction
+		if bedOwners && !npc.IsInFaction(bedOwners)
+			npc.AddToFaction(bedOwners)
+		endif
+		LifeJob(slot, info[4])
+		; her work package: on exactly during her hours
+		Package work = HB_Core.WorkPackage(npc)
+		if work
+			if HB_Core.AtWork(npc)
+				ActorUtil.AddPackageOverride(npc, work, 100)
+			else
+				ActorUtil.RemovePackageOverride(npc, work)
+			endif
+		endif
+	elseif res
+		res.Clear()
+		changed = true
+	endif
+	npc.EvaluatePackage()
+	if changed
+		HB_Core.TestReport("life sync: " + npc.GetDisplayName() + " repaired (lstate " + lstate + ", slot " + slot + ")")
+	endif
+EndFunction

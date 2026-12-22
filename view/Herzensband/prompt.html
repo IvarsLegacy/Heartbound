@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; height: 100%; }
+  body { font-family: "Futura Condensed", "Segoe UI", "Segoe UI Symbol", Arial, sans-serif; color: #efe4da; }
+  #box { position: absolute; left: 50%; bottom: 17vh; transform: translateX(-50%); width: 40vw; padding: 2.0vh 1.8vw 1.6vh;
+         background: linear-gradient(180deg, rgba(30,12,20,0.92), rgba(14,6,11,0.88)); border: 1px solid rgba(232,150,170,0.45);
+         border-radius: 8px; box-shadow: 0 0 40px rgba(220,90,130,0.25); text-align: center; opacity: 0; transition: opacity 0.25s; }
+  #box.on { opacity: 1; }
+  #title { font-size: 2.5vh; color: #ffd0de; letter-spacing: 0.04em; }
+  #title::before { content: "\2665  "; color: #ff7fa3; }
+  #quote { margin: 1.0vh 0 1.6vh; font-style: italic; font-size: 2.0vh; color: #eadbd2; line-height: 1.4; }
+  #opts { display: flex; justify-content: center; gap: 1.2vw; flex-wrap: wrap; }
+  .o { font-size: 1.85vh; padding: 0.7vh 1.0vw; border: 1px solid rgba(232,150,170,0.3); border-radius: 4px; color: #dcc6c9; }
+  .o b { display: inline-block; min-width: 1.4em; margin-right: 0.4vw; border-radius: 50%; font-size: 1.5vh; padding: 0.15vh 0; color: #111; }
+  .o.a b { background: #6fcf6a; } .o.x b { background: #5aa2ec; } .o.b b { background: #e2574c; }
+  .o.sel { border-color: #ff9fbf; color: #fff; background: rgba(235,120,160,0.22); }
+  #timer { height: 0.35vh; background: rgba(255,159,191,0.6); margin-top: 1.4vh; border-radius: 2px; width: 100%; }
+  body { visibility: hidden; animation: hb-reveal 0s linear 2s forwards; }
+  @keyframes hb-reveal { to { visibility: visible; } }
+</style>
+</head>
+<body>
+<div id="box"><div id="title"></div><div id="quote"></div><div id="opts"></div><div id="timer"></div></div>
+<script>
+  var opts = [], cur = 0, timer = null, deadline = 0, total = 1, done = true;
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function answer(k) {
+    if (done) return;
+    done = true;
+    clearInterval(timer);
+    document.getElementById("box").className = "";
+    try { window.hbAnswer(k); } catch (e) {}
+  }
+  function draw() {
+    var h = "";
+    opts.forEach(function (o, i) { h += '<span class="o ' + o.k + (i === cur ? " sel" : "") + '" data-i="' + i + '"><b>' + o.k.toUpperCase() + '</b>' + esc(o.label) + '</span>'; });
+    document.getElementById("opts").innerHTML = h;
+  }
+  function render(d) {
+    opts = d.options || [];
+    cur = 0;
+    done = false;
+    document.getElementById("title").textContent = d.title || "";
+    document.getElementById("quote").textContent = d.quote ? "“" + d.quote + "”" : "";
+    draw();
+    document.getElementById("box").className = "on";
+    clearInterval(timer);
+    if (d.timeout === 0) { document.getElementById("timer").style.width = "0%"; return; }   // waits until you answer
+    total = (d.timeout || 30) * 1000;
+    deadline = Date.now() + total;
+    timer = setInterval(function () {
+      var left = deadline - Date.now();
+      document.getElementById("timer").style.width = Math.max(0, left / total * 100) + "%";
+      if (left <= 0) answer("t");
+    }, 100);
+  }
+  function has(k) { return opts.some(function (o) { return o.k === k; }); }
+  function padInput(a) {
+    if (a === "a" || a === "x" || a === "b") { if (has(a)) answer(a); else if (a === "b") answer("t"); }
+    else if (a === "left" || a === "up") { cur = (cur + opts.length - 1) % opts.length; draw(); }
+    else if (a === "right" || a === "down") { cur = (cur + 1) % opts.length; draw(); }
+  }
+  document.addEventListener("keydown", function (e) {
+    var k = e.key;
+    if (k === "1" || k === "j" || k === "J") padInput("a");
+    else if (k === "2") padInput("x");
+    else if (k === "3" || k === "n" || k === "N") padInput("b");
+    else if (k === "Enter" || k === "e" || k === "E" || k === " ") { if (opts[cur]) answer(opts[cur].k); }
+    else if (k === "Escape" || k === "Backspace") answer(has("b") ? "b" : "t");
+    else if (k === "ArrowLeft" || k === "ArrowUp" || k === "a" || k === "A") padInput("left");
+    else if (k === "ArrowRight" || k === "ArrowDown" || k === "d" || k === "D") padInput("right");
+    else return;
+    e.preventDefault();
+  });
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest ? e.target.closest(".o") : null;
+    if (el) answer(opts[+el.getAttribute("data-i")].k);
+  });
+  try { window.pageLog("prompt loaded"); } catch (e) {}
+</script>
+</body>
+</html>

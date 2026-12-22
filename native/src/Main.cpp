@@ -1,0 +1,570 @@
+// Herzensband - SKSE entry, Papyrus natives (script HB_Core), co-save, events, input
+#include "HB.h"
+#include <filesystem>
+
+#include <spdlog/sinks/basic_file_sink.h>
+
+namespace HB
+{
+	void SendEvent(const char* name, const std::string& str, float num, RE::TESForm* sender)
+	{
+		auto src = SKSE::GetModCallbackEventSource();
+		if (!src) return;
+		const std::string n = name, s = str;
+		auto send = [n, s, num, sender, src] {
+			SKSE::ModCallbackEvent ev{ n.c_str(), s.c_str(), num, sender };
+			src->SendEvent(&ev);
+		};
+		if (auto t = SKSE::GetTaskInterface()) t->AddTask(send);
+		else send();
+	}
+
+	void Face(RE::Actor* a, const char* mood, float seconds)
+	{
+		if (a && Cfg("emotes")) UI::Emote(a, mood);
+		if (!a || !Cfg("expressions")) return;
+		SendEvent("HB_Face", mood, seconds, a);
+	}
+}
+
+namespace
+{
+	using namespace HB;
+	using SFT = RE::StaticFunctionTag;
+
+	bool IsReady(SFT*) { return true; }
+	std::int32_t GetVersion(SFT*) { return kVersion; }
+	// BSFixedString is case-insensitively pooled: "kiss" can come back as "Kiss"
+	std::string Low(const RE::BSFixedString& f)
+	{
+		std::string s = f.c_str() ? f.c_str() : "";
+		std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		return s;
+	}
+	std::int32_t PAttempt(SFT*, RE::Actor* a, RE::BSFixedString act) { return Attempt(a, Low(act).c_str()); }
+	void PSceneEnded(SFT*, RE::Actor* a, RE::BSFixedString kind) { SceneEnded(a, Low(kind).c_str()); }
+	std::int32_t PReportIntimacy(SFT*, RE::Actor* a, std::int32_t level) { return ReportIntimacy(a, level); }
+	void PAddJealousy(SFT*, RE::Actor* a, float amount) { AddJealousy(a, amount); }
+	void PGiftItem(SFT*, RE::Actor* a, RE::TESForm* f, std::int32_t n) { GiftItem(a, f, n); }
+	void PGiftDone(SFT*, RE::Actor* a) { GiftDone(a); }
+	bool PAsk(SFT*, RE::Actor* a, RE::BSFixedString act) { return a && UI::Ask(a, Low(act).c_str()); }
+	void PSetBusy(SFT*, bool b) { AI::SetBusy(b); }
+	void PToast(SFT*, RE::BSFixedString t, std::int32_t kind) { Toast(t.c_str(), kind); }
+	void PQuote(SFT*, RE::Actor* a, RE::BSFixedString t, std::int32_t kind) { if (a) Quote(a, t.c_str(), kind); }
+	std::int32_t PGetStage(SFT*, RE::Actor* a)
+	{
+		if (!a) return 0;
+		std::scoped_lock l(Lock());
+		auto r = FindRel(a->GetFormID());
+		return r ? r->stage : 0;
+	}
+	float PGetStat(SFT*, RE::Actor* a, RE::BSFixedString key)
+	{
+		if (!a) return 0;
+		std::scoped_lock l(Lock());
+		const std::string k = Low(key);
+		if (k == "attraction") return Attraction(a);
+		if (k == "charm") return Charm();
+		auto r = FindRel(a->GetFormID());
+		if (!r) return 0;
+		if (k == "aff") return r->aff;
+		if (k == "trust") return r->trust;
+		if (k == "desire") return r->desire;
+		if (k == "jeal") return r->jeal;
+		if (k == "affair") return r->affair ? 1.0f : 0.0f;
+		if (k == "libido") return static_cast<float>(GetTraits(a).libido);
+		if (k == "pers") return static_cast<float>(GetTraits(a).pers);
+		return 0;
+	}
+	std::int32_t PGetSetting(SFT*, RE::BSFixedString key) { return Cfg(Low(key).c_str()); }
+	void PSetSetting(SFT*, RE::BSFixedString key, std::int32_t v)
+	{
+		// keys come lower-cased from Papyrus: find the real one
+		std::string k = Low(key);
+		for (auto& d : SettingDefs()) if (_stricmp(d.key, k.c_str()) == 0) k = d.key;
+		SetCfg(k, v);
+		spdlog::info("setting {} = {} (MCM)", k, v);
+	}
+	std::vector<RE::Actor*> PGetBedPartners(SFT*)
+	{
+		std::scoped_lock l(Lock());
+		return AI::BedPartners();
+	}
+	void PImportORomance(SFT*, RE::Actor* a, float love, std::int32_t part, float like, float hate) { ImportORomance(a, love, part, like, hate); }
+	bool PNeedsImport(SFT*) { return !g_imported; }
+	void PMarkImported(SFT*) { g_imported = true; }
+	void PSetMeetingSpot(SFT*, RE::Actor* a, RE::TESObjectREFR* spot, RE::BSFixedString place, std::int32_t type) { SetMeetingSpot(a, spot, place.c_str(), type); }
+	void PMeetingDone(SFT*, RE::Actor* a, std::int32_t result) { MeetingDone(a, result); }
+	RE::Actor* PGetMeetingActor(SFT*)
+	{
+		std::scoped_lock l(Lock());
+		return g_rdv.actor ? RE::TESForm::LookupByID<RE::Actor>(g_rdv.actor) : nullptr;
+	}
+	RE::TESObjectREFR* PGetMeetingSpot(SFT*)
+	{
+		std::scoped_lock l(Lock());
+		return g_rdv.spot ? RE::TESForm::LookupByID<RE::TESObjectREFR>(g_rdv.spot) : nullptr;
+	}
+	std::int32_t PGetMeetingState(SFT*)
+	{
+		// 0 none, 1 arranged (waiting for time), 2 NPC on the way / waiting, 3 met
+		std::scoped_lock l(Lock());
+		if (!g_rdv.active) return 0;
+		if (g_rdv.met) return 3;
+		return g_rdv.prepared ? 2 : 1;
+	}
+	std::int32_t PGetMeetingType(SFT*) { return g_rdv.type; }
+	float PGetMeetingHoursLeft(SFT*)
+	{
+		std::scoped_lock l(Lock());
+		return g_rdv.active ? static_cast<float>((g_rdv.start - Now()) * 24.0) : -99.0f;
+	}
+	std::int32_t PGesture(SFT*, RE::BSFixedString kind) { return Gesture(Low(kind).c_str()); }
+	void PSetInScene(SFT*, bool b) { UI::inScene = b; }
+	float PAttraction(SFT*, RE::Actor* a) { return a ? Attraction(a) : 0.0f; }
+	bool PInterested(SFT*, RE::Actor* a) { return a && InterestAllowed(a); }
+	void POpenMenu(SFT*) { UI::OpenMain(); }
+	void PSelfTest(SFT*, std::int32_t scene) { StartSelfTest(scene); }
+	// test helpers (console / DevBench only)
+	void PDebugSet(SFT*, RE::Actor* a, float aff, float desire, std::int32_t stage)
+	{
+		if (!a) return;
+		std::scoped_lock l(Lock());
+		Rel& r = GetRel(a);
+		r.aff = aff; r.desire = desire; r.trust = std::max(r.trust, 50.0f);
+		if (stage >= 0) r.stage = stage;
+		r.secret = false; r.heartbroken = false; r.blockedUntil = -99.0; r.lastInit = -99.0; r.lastRejected = -99.0;
+		spdlog::info("TEST debug set {} aff {} desire {} stage {}", Name(a), aff, desire, r.stage);
+	}
+	void PDebugInitiative(SFT*, RE::Actor* a, RE::BSFixedString act)
+	{
+		if (!a) return;
+		AI::SetBusy(true);
+		spdlog::info("TEST debug initiative {} {}", Name(a), act.c_str());
+		SendEvent("HB_Initiative", Low(act).c_str(), 0, a);
+	}
+	void POpenPerson(SFT*, RE::Actor* a) { if (a) UI::OpenPerson(a); }
+	void POpenTalk(SFT*, RE::Actor* a) { if (a) UI::OpenTalk(a); }
+	void PHoldStarted(SFT*, RE::Actor* a) { if (a) { g_holdId = a->GetFormID(); g_holdSince = std::chrono::steady_clock::now(); } }
+	// Skyrim's own conversation state, as its dialogue does it: the engine stops her, turns her to you and
+	// points her head (and eyes) at you. Released again when Heartbound is done with her.
+	void PDialogueLock(SFT*, RE::Actor* a, bool on)
+	{
+		if (!a || a->IsPlayerRef()) return;
+		const RE::FormID id = a->GetFormID();
+		SKSE::GetTaskInterface()->AddTask([id, on] {
+			auto x = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!x) return;
+			// no SetDialogueWithPlayer here: the engine answers it with Skyrim's own dialogue menu on top of ours.
+			// Standing still is our still package + SetDontMove; turning to you and the eyes on you follow below.
+			if (on) {
+				x->StopMoving(1.0f);
+				g_lockedId = id;
+				// she turns to you, as in Skyrim's dialogue - unless she sits
+				const bool seated = x->AsActorState() && x->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+				if (auto pl = RE::PlayerCharacter::GetSingleton(); pl && !seated) {
+					const auto d = pl->GetPosition() - x->GetPosition();
+					x->SetHeading(std::atan2(d.x, d.y));
+				}
+			} else if (g_lockedId == id) g_lockedId = 0;
+			if (auto proc = x->GetActorRuntimeData().currentProcess; proc && proc->high)
+				proc->high->SetHeadtrackTarget(RE::HighProcessData::HEAD_TRACK_TYPE::kDialogue, on ? RE::PlayerCharacter::GetSingleton() : nullptr);
+			spdlog::info("dialogue lock {} {}", Name(x), on ? "on" : "off");
+		});
+	}
+	// test: the outside door that leads into the cell with this name (Breezehome) - the player walks in through it like anyone
+	RE::TESObjectREFR* PTestDoorInto(SFT*, RE::BSFixedString name)
+	{
+		const std::string want = Low(name);
+		RE::TESObjectREFR* found = nullptr;
+		const auto& [map, lock] = RE::TESForm::GetAllForms();
+		RE::BSReadLockGuard g{ lock };
+		if (!map) return nullptr;
+		for (auto& [id, f] : *map) {
+			auto r = f ? f->As<RE::TESObjectREFR>() : nullptr;
+			if (!r || !r->GetBaseObject() || !r->GetBaseObject()->Is(RE::FormType::Door)) continue;
+			auto tp = r->extraList.GetByType<RE::ExtraTeleport>();
+			if (!tp || !tp->teleportData) continue;
+			auto to = tp->teleportData->linkedDoor.get();
+			auto toCell = to ? to->GetParentCell() : nullptr;
+			auto myCell = r->GetParentCell();
+			if (!toCell || !toCell->GetFullName() || Low(toCell->GetFullName()).find(want) == std::string::npos) continue;
+			if (myCell && myCell->GetFullName() && Low(myCell->GetFullName()).find(want) != std::string::npos) continue;   // the door out, not in
+			const bool exact = Low(toCell->GetFullName()) == want;
+			if (found && !exact) continue;   // "Rosewood Estate" is the house, not "Rosewood Estate Guard Tower"
+			found = r;
+			spdlog::info("TEST door into '{}': {:08X} in '{}'", toCell->GetFullName(), r->GetFormID(), myCell && myCell->GetFullName() ? myCell->GetFullName() : "?");
+			if (exact) break;
+		}
+		return found;
+	}
+	bool PTalkingTo(SFT*, RE::Actor* a) { return a && UI::TalkingTo(a->GetFormID()); }
+	void PHoldEnded(SFT*, RE::Actor* a) { if (!a || a->GetFormID() == g_holdId) g_holdId = 0; }
+	void PDebugPad(SFT*, RE::BSFixedString k) { std::string s = Low(k); SKSE::GetTaskInterface()->AddTask([s] { UI::PadInput(s.c_str()); }); }
+	bool PIsPromptOpen(SFT*) { return UI::PromptOpen(); }
+	void PDebugAction(SFT*, RE::Actor* a, RE::BSFixedString act) { const std::string s = Low(act); if (a || s.starts_with("gesture_")) SendEvent("HB_Action", s.c_str(), 0, a); }
+	// test: show a symbol above someone (heart, hearts, broken, cloud, question, disgust, fear)
+	void PDebugEmote(SFT*, RE::Actor* a, RE::BSFixedString sym) { if (a) UI::EmoteSym(a, Low(sym).c_str()); }
+	void PCloseMenus(SFT*) { SKSE::GetTaskInterface()->AddTask([] { UI::CloseMenu(); }); }
+	void PTalkNow(SFT*, RE::Actor* a)
+	{
+		if (!a) return;
+		std::scoped_lock l(Lock());
+		auto& r = GetRel(a);
+		r.lastLife = -99;
+		const bool said = BondMoment(a, r);
+		spdlog::info("talk now {}: said something {}", Name(a), said);
+	}
+	std::vector<std::int32_t> PLifeInfo(SFT*, RE::Actor* a)
+	{
+		if (!a) return { 0, -1, 0, 0, 0, 0, 0 };
+		std::scoped_lock l(Lock());
+		auto& r = GetRel(a);
+		return { r.lifeState, r.resSlot, static_cast<std::int32_t>(r.homeBed), static_cast<std::int32_t>(r.homeKitchen), r.keepsJob, r.homeSetup, r.outWithYou ? 1 : 0 };
+	}
+	// after any MoveTo of ours: onto the nearest navmesh, so she can walk again (off it Skyrim blocks her way)
+	bool PSnapToNavmesh(SFT*, RE::Actor* a)
+	{
+		return a && a->MoveToNearestNavmesh(0.0f);
+	}
+	// the spray when throwing up: our spell, but its model and sound are Animated Inebriation's own loose files (installed
+	// separately, plugin off). Only if both are really on disk - otherwise None and she just throws up without it.
+	RE::SpellItem* PVomitSpray(SFT*, RE::Actor* a) { return VomitSprayFor(a); }
+	// the bed (1) or hearth (2) she knows in her home - None if none found
+	RE::TESObjectREFR* PLifeSpot(SFT*, RE::Actor* a, std::int32_t which)
+	{
+		Rel* r = a ? FindRel(a->GetFormID()) : nullptr;
+		if (!r) return nullptr;
+		const RE::FormID id = which == 1 ? r->homeBed : which == 2 ? r->homeKitchen : 0;
+		return id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(id) : nullptr;
+	}
+	// she can't get into her bed (a house mod's bed she can't reach): the next bed in the house becomes hers
+	RE::TESObjectREFR* PLifeNextBed(SFT*, RE::Actor* a)
+	{
+		static std::unordered_map<RE::FormID, std::vector<RE::FormID>> tried;
+		Rel* r = a ? FindRel(a->GetFormID()) : nullptr;
+		auto old = r && r->homeBed ? RE::TESForm::LookupByID<RE::TESObjectREFR>(r->homeBed) : nullptr;
+		auto c = old ? old->GetParentCell() : nullptr;
+		if (!r || !c) return nullptr;
+		auto& t = tried[a->GetFormID()];
+		t.push_back(r->homeBed);
+		auto next = FindHomeSpot(c, "bed", old->GetPosition(), &t);
+		spdlog::info("life: {} can't get into bed {:08X} - next bed {:08X} (tried {})", Name(a), r->homeBed, next ? next->GetFormID() : 0, t.size());
+		if (next) r->homeBed = next->GetFormID();
+		else t.clear();   // none left: start over next night
+		return next;
+	}
+	RE::TESPackage* PWorkPackage(SFT*, RE::Actor* a)
+	{
+		Rel* r = a ? FindRel(a->GetFormID()) : nullptr;
+		auto w = r && r->workplace ? FindWorkplace(r->workplace) : nullptr;
+		return w ? RE::TESForm::LookupByID<RE::TESPackage>(w->package) : nullptr;
+	}
+	RE::Actor* PWorkReplaces(SFT*, RE::Actor* a)
+	{
+		Rel* r = a ? FindRel(a->GetFormID()) : nullptr;
+		auto w = r && r->workplace ? FindWorkplace(r->workplace) : nullptr;
+		return w && w->replaces ? RE::TESForm::LookupByID<RE::Actor>(w->replaces) : nullptr;
+	}
+	bool PAtWork(SFT*, RE::Actor* a) { return AtWork(a); }
+	void PRegisterWorkplace(SFT*, RE::BSFixedString name, RE::TESPackage* pkg, float from, float to, RE::Actor* replaces)
+	{
+		if (!pkg || name.empty()) return;
+		Workplace w;
+		w.name = name.c_str(); w.package = pkg->GetFormID(); w.from = from; w.to = to; w.replaces = replaces ? replaces->GetFormID() : 0;
+		AddWorkplace(std::move(w));
+	}
+	void PMeetingNotYet(SFT*) { std::scoped_lock l(Lock()); g_rdv.met = false; spdlog::info("meeting: not yet - she could not reach you"); }
+	void PDebugMenu(SFT*, RE::BSFixedString c) { UI::DebugCommand(c.c_str()); }
+	RE::BSFixedString PUserScene(SFT*, RE::BSFixedString cat) { std::scoped_lock l(Lock()); return PickUserScene(Low(cat)).c_str(); }
+	void PEndSceneCamera(SFT*) { SKSE::GetTaskInterface()->AddTask([] { UI::EndSceneCamera(); }); }
+	void PDebugBond(SFT*, RE::Actor* a, RE::BSFixedString c)
+	{
+		const std::string s = Low(c);
+		SKSE::GetTaskInterface()->AddTask([a, s] { std::scoped_lock l(Lock()); BondDebug(a, s); });
+	}
+	void PFrameScene(SFT*, RE::Actor* a) { SKSE::GetTaskInterface()->AddTask([a] { UI::FrameScene(a); }); }
+	void PTestReport(SFT*, RE::BSFixedString t) { spdlog::info("TEST papyrus {}", GameStr(t.c_str())); }
+	void PSay(SFT*, RE::Actor* a, RE::BSFixedString key) { if (a) Say(a, Low(key).c_str()); }
+	void PToastKey(SFT*, RE::Actor* a, RE::BSFixedString key);
+
+	// ---- home of an NPC: the interior cell they were placed in by the game, and its load doors
+	RE::TESObjectCELL* HomeCell(RE::Actor* a)
+	{
+		if (!a) return nullptr;
+		RE::NiPoint3 pos, rot;
+		RE::TESForm* wc = nullptr;
+		if (!a->GetEditorLocation(pos, rot, wc, nullptr) || !wc) return nullptr;
+		auto cell = wc->As<RE::TESObjectCELL>();
+		if (!cell || !cell->IsInteriorCell()) return nullptr;
+		return cell;
+	}
+
+	// interior door of the home (whose teleport target is outside) and that outside door
+	std::pair<RE::TESObjectREFR*, RE::TESObjectREFR*> HomeDoors(RE::Actor* a)
+	{
+		std::pair<RE::TESObjectREFR*, RE::TESObjectREFR*> out{ nullptr, nullptr };
+		auto cell = HomeCell(a);
+		if (!cell) return out;
+		cell->ForEachReference([&](RE::TESObjectREFR* r) {
+			if (!r) return RE::BSContainer::ForEachResult::kContinue;
+			auto tp = r->extraList.GetByType<RE::ExtraTeleport>();
+			if (!tp || !tp->teleportData) return RE::BSContainer::ForEachResult::kContinue;
+			auto other = tp->teleportData->linkedDoor.get();
+			if (!other) return RE::BSContainer::ForEachResult::kContinue;
+			auto oc = other->GetParentCell();
+			if (oc && !oc->IsInteriorCell()) {
+				out = { r, other.get() };
+				return RE::BSContainer::ForEachResult::kStop;
+			}
+			if (!out.first) out = { r, other.get() };
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		return out;
+	}
+
+	RE::FormID g_publicCell = 0;
+	bool g_wasPublic = false;
+
+	RE::TESObjectREFR* PFindHomeDoor(SFT*, RE::Actor* a)
+	{
+		auto cell = HomeCell(a);
+		if (!cell) return nullptr;
+		// inns, shops with many residents, castles: not a private home - except for a lady who invites you to her chambers herself
+		const auto* sp = FindSpecial(a);
+		const bool chambers = sp && sp->invite;
+		if (Spouse(a)) return nullptr;   // a married one does not take you into the bed she shares with her husband
+		if (auto loc = a->GetEditorLocation(); loc && !chambers && (loc->HasKeywordString("LocTypeInn") || loc->HasKeywordString("LocTypeCastle") ||
+			                                         loc->HasKeywordString("LocTypeJail") || loc->HasKeywordString("LocTypeTemple")))
+			return nullptr;
+		return HomeDoors(a).second;
+	}
+
+	void POpenHome(SFT*, RE::Actor* a, bool open)
+	{
+		auto cell = HomeCell(a);
+		if (!cell) return;
+		auto [inner, outer] = HomeDoors(a);
+		for (auto d : { inner, outer }) {
+			if (!d) continue;
+			if (auto lock = d->GetLock(); lock && open) lock->SetLocked(false);
+		}
+		if (open) {
+			g_publicCell = cell->GetFormID();
+			g_wasPublic = cell->cellFlags.all(RE::TESObjectCELL::Flag::kPublicArea);
+			cell->SetPublic(true);
+		} else if (g_publicCell == cell->GetFormID()) {
+			if (!g_wasPublic) cell->SetPublic(false);
+			g_publicCell = 0;
+		}
+		spdlog::info("home of {} {} (cell {:08X})", Name(a), open ? "opened" : "closed", cell->GetFormID());
+	}
+
+	// fixed info lines (all mod text lives in the DLL, so umlauts reach the UI as UTF-8)
+	void PToastKey(SFT*, RE::Actor* a, RE::BSFixedString key)
+	{
+		const std::string k = Low(key);
+		std::string t;
+		if (k == "no_prisma") t = "Heartbound: Prisma UI is missing.";
+		else if (k == "no_scene") t = "OStim found no suitable scene for this situation.";
+		else if (k == "no_dance") t = "No dance found. Install OBallroom Dancing for OStim Standalone and run Nemesis or Pandora.";
+		else if (k == "to_room") t = "{n} takes your hand and leads you upstairs...";
+		else if (k == "not_reached") t = "{n} couldn't reach you.";
+		else if (k == "gift_none") t = "You didn't give {n} anything.";
+		else if (k == "imported") t = "Values imported from ORomance.";
+		else if (k == "import_none") t = "No ORomance values found.";
+		else if (k == "lovers_comfort") t = "♥ You spent the night together. (Lover's Comfort)";
+		else if (k == "cam_free") t = "Camera: free";
+		else if (k == "cam_pov") t = "Camera: first person";
+		else if (k == "meet_lost") t = "{n} is gone – your date fell through.";
+		else if (k == "temple") t = "Wear an Amulet of Mara and speak to {n} to ask for {his} hand.";
+		else t = k;
+		Toast(a ? Fill(t, a) : t, 0);
+	}
+
+	bool PIsAtHome(SFT*, RE::Actor* a)
+	{
+		auto cell = HomeCell(a);
+		return cell && a->GetParentCell() == cell;
+	}
+
+	bool Register(RE::BSScript::IVirtualMachine* vm)
+	{
+		constexpr auto S = "HB_Core";
+		vm->RegisterFunction("IsReady", S, IsReady);
+		vm->RegisterFunction("GetVersion", S, GetVersion);
+		vm->RegisterFunction("Attempt", S, PAttempt);
+		vm->RegisterFunction("SceneEnded", S, PSceneEnded);
+		vm->RegisterFunction("ReportIntimacy", S, PReportIntimacy);
+		vm->RegisterFunction("AddJealousy", S, PAddJealousy);
+		vm->RegisterFunction("GiftItem", S, PGiftItem);
+		vm->RegisterFunction("GiftDone", S, PGiftDone);
+		vm->RegisterFunction("Ask", S, PAsk);
+		vm->RegisterFunction("SetBusy", S, PSetBusy);
+		vm->RegisterFunction("Toast", S, PToast);
+		vm->RegisterFunction("Quote", S, PQuote);
+		vm->RegisterFunction("GetStage", S, PGetStage);
+		vm->RegisterFunction("GetStat", S, PGetStat);
+		vm->RegisterFunction("GetSetting", S, PGetSetting);
+		vm->RegisterFunction("SetSetting", S, PSetSetting);
+		vm->RegisterFunction("GetBedPartners", S, PGetBedPartners);
+		vm->RegisterFunction("ImportORomance", S, PImportORomance);
+		vm->RegisterFunction("NeedsImport", S, PNeedsImport);
+		vm->RegisterFunction("MarkImported", S, PMarkImported);
+		vm->RegisterFunction("SetMeetingSpot", S, PSetMeetingSpot);
+		vm->RegisterFunction("MeetingDone", S, PMeetingDone);
+		vm->RegisterFunction("GetMeetingActor", S, PGetMeetingActor);
+		vm->RegisterFunction("GetMeetingSpot", S, PGetMeetingSpot);
+		vm->RegisterFunction("GetMeetingState", S, PGetMeetingState);
+		vm->RegisterFunction("GetMeetingType", S, PGetMeetingType);
+		vm->RegisterFunction("GetMeetingHoursLeft", S, PGetMeetingHoursLeft);
+		vm->RegisterFunction("Gesture", S, PGesture);
+		vm->RegisterFunction("SetInScene", S, PSetInScene);
+		vm->RegisterFunction("Attraction", S, PAttraction);
+		vm->RegisterFunction("Interested", S, PInterested);
+		vm->RegisterFunction("OpenMenu", S, POpenMenu);
+		vm->RegisterFunction("SelfTest", S, PSelfTest);
+		vm->RegisterFunction("DebugSet", S, PDebugSet);
+		vm->RegisterFunction("DebugInitiative", S, PDebugInitiative);
+		vm->RegisterFunction("OpenPerson", S, POpenPerson);
+		vm->RegisterFunction("OpenTalk", S, POpenTalk);
+		vm->RegisterFunction("HoldStarted", S, PHoldStarted);
+		vm->RegisterFunction("HoldEnded", S, PHoldEnded);
+		vm->RegisterFunction("TalkingTo", S, PTalkingTo);
+		vm->RegisterFunction("DialogueLock", S, PDialogueLock);
+		vm->RegisterFunction("TestDoorInto", S, PTestDoorInto);
+		vm->RegisterFunction("DebugPad", S, PDebugPad);
+		vm->RegisterFunction("CloseMenus", S, PCloseMenus);
+		vm->RegisterFunction("IsPromptOpen", S, PIsPromptOpen);
+		vm->RegisterFunction("DebugAction", S, PDebugAction);
+		vm->RegisterFunction("FrameScene", S, PFrameScene);
+		vm->RegisterFunction("DebugBond", S, PDebugBond);
+		vm->RegisterFunction("EndSceneCamera", S, PEndSceneCamera);
+		vm->RegisterFunction("UserScene", S, PUserScene);
+		vm->RegisterFunction("DebugMenu", S, PDebugMenu);
+		vm->RegisterFunction("DebugEmote", S, PDebugEmote);
+		vm->RegisterFunction("MeetingNotYet", S, PMeetingNotYet);
+		vm->RegisterFunction("TalkNow", S, PTalkNow);
+		vm->RegisterFunction("LifeInfo", S, PLifeInfo);
+		vm->RegisterFunction("WorkPackage", S, PWorkPackage);
+		vm->RegisterFunction("LifeSpot", S, PLifeSpot);
+		vm->RegisterFunction("SnapToNavmesh", S, PSnapToNavmesh);
+		vm->RegisterFunction("VomitSpray", S, PVomitSpray);
+		vm->RegisterFunction("LifeNextBed", S, PLifeNextBed);
+		vm->RegisterFunction("WorkReplaces", S, PWorkReplaces);
+		vm->RegisterFunction("AtWork", S, PAtWork);
+		vm->RegisterFunction("RegisterWorkplace", S, PRegisterWorkplace);
+		vm->RegisterFunction("TestReport", S, PTestReport);
+		vm->RegisterFunction("Say", S, PSay);
+		vm->RegisterFunction("Note", S, PToastKey);
+		vm->RegisterFunction("FindHomeDoor", S, PFindHomeDoor);
+		vm->RegisterFunction("OpenHome", S, POpenHome);
+		vm->RegisterFunction("IsAtHome", S, PIsAtHome);
+		return true;
+	}
+
+	struct InputSink : RE::BSTEventSink<RE::InputEvent*>
+	{
+		RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* ev, RE::BSTEventSource<RE::InputEvent*>*) override
+		{
+			try { UI::ProcessInput(ev); } catch (const std::exception& e) { spdlog::error("input: {}", e.what()); }
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	} g_input;
+
+	// merchants stock Heartbound's romantic gifts: when you talk to a vendor, the shop chest gets a few
+	struct MenuSink : RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	{
+		std::unordered_map<RE::FormID, int> stockedDay;
+		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* ev, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+		{
+			if (!ev || !ev->opening || ev->menuName != RE::DialogueMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
+			try {
+				auto mtm = RE::MenuTopicManager::GetSingleton();
+				auto ref = mtm ? mtm->speaker.get() : nullptr;
+				auto a = ref ? ref->As<RE::Actor>() : nullptr;
+				// who Skyrim's own dialogue is with - a Heartbound person or anyone else (a gate guard's "Halt!") - for the tests
+				spdlog::info("skyrim dialogue opened with {} ({:08X}) - heartbound person {}", a ? Name(a) : "?", a ? a->GetFormID() : 0, a && FindRel(a->GetFormID()) != nullptr);
+				auto vf = a ? a->GetVendorFaction() : nullptr;
+				auto chest = vf ? vf->vendorData.merchantContainer : nullptr;
+				if (!chest) return RE::BSEventNotifyControl::kContinue;
+				const int today = static_cast<int>(RE::Calendar::GetSingleton()->GetDaysPassed());
+				auto& d = stockedDay[chest->GetFormID()];
+				if (d == today + 1) return RE::BSEventNotifyControl::kContinue;
+				d = today + 1;
+				auto dh = RE::TESDataHandler::GetSingleton();
+				const std::string fac = vf->GetFullName() ? vf->GetFullName() : "";
+				const std::string ed = vf->GetFormEditorID() ? vf->GetFormEditorID() : "";
+				auto has = [&](const char* w) { return fac.find(w) != std::string::npos || ed.find(w) != std::string::npos; };
+				const bool jeweler = has("Jewel") || has("Blacksmith") || has("General") || has("Pawn") || has("Fence");
+				auto stock = [&](RE::FormID id, int want) {
+					auto obj = dh->LookupForm<RE::TESBoundObject>(id, "Herzensband.esp");
+					if (!obj) return;
+					auto counts = chest->GetInventoryCounts();
+					const int have = counts.contains(obj) ? counts[obj] : 0;
+					if (have < want) chest->AddObjectToContainer(obj, nullptr, want - have, nullptr);
+				};
+				stock(0x810, 3);   // red rose
+				stock(0x811, 2);   // pralines
+				stock(0x812, 1);   // love letter
+				if (jeweler) { stock(0x814, 1); stock(0x813, 1); }
+				spdlog::info("stocked gifts at {} ({})", GameStr(a->GetDisplayFullName()), ed);
+			} catch (const std::exception& e) { spdlog::error("menu sink: {}", e.what()); }
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	} g_menus;
+
+	void OnSave(SKSE::SerializationInterface* s) { SerializeAll(s); }
+	void OnLoad(SKSE::SerializationInterface* s) { DeserializeAll(s); }
+	void OnRevert(SKSE::SerializationInterface*) { RevertAll(); }
+
+	void OnMessage(SKSE::MessagingInterface::Message* m)
+	{
+		if (m->type == SKSE::MessagingInterface::kDataLoaded) {
+			LoadSettings();
+			LoadSceneCatalog();
+			LoadWorkplaces();
+			LoadVoicePacks();
+			RegisterHitSink();
+			RegisterDrinkSink();
+			VoiceCensus();
+			UI::Init();
+			if (auto im = RE::BSInputDeviceManager::GetSingleton()) im->AddEventSink(&g_input);
+			if (auto ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_menus);
+			AI::Start();
+			SpecialStaffFix();
+			spdlog::info("Herzensband ready");
+		} else if (m->type == SKSE::MessagingInterface::kPostLoadGame || m->type == SKSE::MessagingInterface::kNewGame) {
+			AI::SetBusy(false);
+			UI::inScene = false;
+			g_lifeResync = true;
+			g_holdId = 0;
+			ResetDrinks();
+			SendEvent("HB_Initiative", "hold_clear", 0.0f, nullptr);
+		}
+	}
+}
+
+extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const SKSE::QueryInterface* skse, SKSE::PluginInfo* info)
+{
+	info->infoVersion = SKSE::PluginInfo::kVersion;
+	info->name = "HerzensbandCore";
+	info->version = 1;
+	return !skse->IsEditor() && skse->RuntimeVersion() == REL::Version(1, 5, 97, 0);
+}
+
+extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface* skse)
+{
+	if (skse->IsEditor() || skse->RuntimeVersion() != REL::Version(1, 5, 97, 0)) return false;
+	SKSE::Init(skse);
+	if (auto l = spdlog::default_logger()) { l->set_level(spdlog::level::info); l->flush_on(spdlog::level::info); }
+	auto serial = SKSE::GetSerializationInterface();
+	serial->SetUniqueID('HZBD');
+	serial->SetSaveCallback(OnSave);
+	serial->SetLoadCallback(OnLoad);
+	serial->SetRevertCallback(OnRevert);
+	SKSE::GetPapyrusInterface()->Register(Register);
+	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	spdlog::info("Herzensband {} loaded", kVersion);
+	return true;
+}

@@ -1,0 +1,383 @@
+// Heartbound - how you come across, like in Fable: next to charm there is menace. Armor, weapons, blood, war paint,
+// scars, hair and beast forms make you fearsome. Every person reacts in her own way: the bold are drawn to it,
+// the shy shrink back - and the better someone knows you, the less it matters.
+#include "HB.h"
+
+#include <filesystem>
+#include <fstream>
+#include <map>
+
+namespace HB
+{
+	namespace
+	{
+		std::string Lower(std::string s) { for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; }
+
+		bool Kw(RE::TESForm* f, std::string_view kw)
+		{
+			auto k = f ? f->As<RE::BGSKeywordForm>() : nullptr;
+			return k && k->HasKeywordString(kw);
+		}
+
+		bool AnyOf(const std::string& s, std::initializer_list<const char*> words)
+		{
+			for (auto w : words)
+				if (s.find(w) != std::string::npos) return true;
+			return false;
+		}
+
+		// the player's own values per piece (Menu > Your outfit): "Plugin.esp|0x00ABCD" -> attraction, fear
+		std::map<std::string, std::pair<int, int>> g_fit;
+		bool g_fitLoaded = false;
+
+		std::filesystem::path FitPath()
+		{
+			wchar_t exe[MAX_PATH]{};
+			GetModuleFileNameW(nullptr, exe, MAX_PATH);
+			return std::filesystem::path(exe).parent_path() / "Data" / "SKSE" / "Plugins" / "Herzensband" / "outfit.ini";
+		}
+		void FitLoad()
+		{
+			if (g_fitLoaded) return;
+			g_fitLoaded = true;
+			std::ifstream f(FitPath());
+			std::string line;
+			while (std::getline(f, line)) {
+				if (line.empty() || line[0] == ';') continue;
+				const auto e = line.find('='), c = line.find(',', e);
+				if (e == std::string::npos || c == std::string::npos) continue;
+				try { g_fit[line.substr(0, e)] = { std::stoi(line.substr(e + 1, c - e - 1)), std::stoi(line.substr(c + 1)) }; } catch (...) {}
+			}
+		}
+		void FitSave()
+		{
+			std::ofstream f(FitPath(), std::ios::trunc);
+			f << "; Heartbound - your own looks per piece: attraction,fear. Edit in game: Heartbound > Your outfit\n";
+			for (auto& [k, v] : g_fit) f << k << '=' << v.first << ',' << v.second << '\n';
+		}
+
+		// a settlement: town, city, village, inn, house - a drawn blade means something there
+		bool InSettlement(RE::PlayerCharacter* p)
+		{
+			for (auto loc = p->GetCurrentLocation(); loc; loc = loc->parentLoc)
+				for (auto kw : { "LocTypeHabitation", "LocTypeCity", "LocTypeTown", "LocTypeSettlement", "LocTypeInn", "LocTypeDwelling", "LocTypeHouse", "LocTypeStore", "LocTypeCastle", "LocTypeTemple" })
+					if (loc->HasKeywordString(kw)) return true;
+			return false;
+		}
+	}
+
+	std::string FitKey(RE::TESForm* f)
+	{
+		if (!f) return "";
+		auto file = f->GetFile(0);
+		if (!file) return "";
+		const RE::FormID local = file->IsLight() ? (f->GetFormID() & 0xFFF) : (f->GetFormID() & 0xFFFFFF);
+		char buf[16];
+		std::snprintf(buf, sizeof(buf), "0x%06X", local);
+		return std::string(file->GetFilename()) + "|" + buf;
+	}
+
+	// Fable-style looks of one piece: what Heartbound assumes from its kind and material
+	ItemLook AutoLook(RE::TESObjectARMO* o)
+	{
+		ItemLook l;
+		if (!o) return l;
+		const bool body = o->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
+		const std::string n = Lower(o->GetName() ? o->GetName() : "");
+		auto fear = [&](int v, const char* why) { if (v > l.fear) { l.fear = v; l.why = why; } };
+		// fear: the main piece carries the material, details add their own
+		if (body) {
+			if (Kw(o, "ArmorMaterialDaedric")) fear(18, "daedric");
+			else if (Kw(o, "ArmorMaterialDragonplate") || Kw(o, "ArmorMaterialDragonscale")) fear(10, "dragon bone");
+			else if (Kw(o, "ArmorMaterialEbony")) fear(8, "ebony");
+			else if (Kw(o, "ArmorMaterialFalmer") || Kw(o, "ArmorMaterialFalmerHardened")) fear(8, "falmer");
+			else if (Kw(o, "ArmorDarkBrotherhood")) fear(8, "dark brotherhood");
+			if (Kw(o, "ArmorHeavy")) l.fear += 6;
+		}
+		if (AnyOf(n, { "skull", "bone", "draugr" })) fear(std::max(l.fear, 6), "bones");
+		if (n.find("mask") != std::string::npos && !Kw(o, "ArmorJewelry")) fear(std::max(l.fear, 10), "mask");
+		else if (Kw(o, "ArmorHelmet")) { l.fear += 3; l.attr -= 2; if (l.why.empty()) l.why = "helmet"; }
+		// attraction: fine, elegant or shabby
+		if (Kw(o, "ClothingRich")) { l.attr += 4; l.why = l.why.empty() ? "fine clothes" : l.why; }
+		if (body && (Kw(o, "ArmorMaterialElven") || Kw(o, "ArmorMaterialElvenGilded") || Kw(o, "ArmorMaterialGlass"))) { l.attr += 3; if (l.why.empty()) l.why = "elegant"; }
+		if (Kw(o, "ClothingPoor")) { l.attr -= 4; if (l.why.empty()) l.why = "shabby"; }
+		// cheap, crude armor: nobody's idea of dashing
+		if (body && (Kw(o, "ArmorMaterialIron") || Kw(o, "ArmorMaterialIronBanded"))) { l.attr -= 3; if (l.why.empty()) l.why = "cheap iron"; }
+		if (body && (Kw(o, "ArmorMaterialHide") || Kw(o, "ArmorMaterialStudded"))) { l.attr -= 2; if (l.why.empty()) l.why = "crude hide"; }
+		if (body && Kw(o, "ArmorMaterialForsworn")) { l.attr -= 2; l.fear += 4; if (l.why.empty()) l.why = "forsworn"; }
+		return l;
+	}
+
+	ItemLook Look(RE::TESObjectARMO* o, bool* own)
+	{
+		FitLoad();
+		const auto key = FitKey(o);
+		if (auto it = g_fit.find(key); !key.empty() && it != g_fit.end()) {
+			if (own) *own = true;
+			ItemLook l{ it->second.first, it->second.second, "your value" };
+			return l;
+		}
+		if (own) *own = false;
+		return AutoLook(o);
+	}
+
+	void SetLook(RE::TESObjectARMO* o, int attr, int fear)
+	{
+		FitLoad();
+		const auto key = FitKey(o);
+		if (key.empty()) return;
+		g_fit[key] = { std::clamp(attr, -10, 10), std::clamp(fear, 0, 30) };
+		FitSave();
+	}
+	void ResetLook(RE::TESObjectARMO* o)
+	{
+		FitLoad();
+		g_fit.erase(FitKey(o));
+		FitSave();
+	}
+
+	std::vector<RE::TESObjectARMO*> WornPieces()
+	{
+		std::vector<RE::TESObjectARMO*> out;
+		auto p = RE::PlayerCharacter::GetSingleton();
+		if (!p) return out;
+		for (auto& [obj, data] : p->GetInventory())
+			if (obj && data.second && data.second->IsWorn() && obj->IsArmor())
+				if (auto a = obj->As<RE::TESObjectARMO>(); a && a->GetName() && *a->GetName()) out.push_back(a);
+		return out;
+	}
+
+	int OutfitAttraction()
+	{
+		int sum = 0;
+		for (auto o : WornPieces()) sum += Look(o).attr;
+		return std::clamp(sum, -15, 15);
+	}
+
+	// the player's hair: 0 = nothing special, 1 = well kept, 2 = wild, 3 = shaven
+	int HairStyle()
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		auto npc = p ? p->GetActorBase() : nullptr;
+		auto hair = npc ? npc->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kHair) : nullptr;
+		if (!hair) return 3;
+		const std::string id = Lower(hair->GetFormEditorID() ? hair->GetFormEditorID() : "");
+		if (AnyOf(id, { "bald", "shaved", "shaven", "nohair" })) return 3;
+		if (AnyOf(id, { "mohawk", "mohican", "dread", "wild", "spiky", "spike", "warrior", "viking", "messy", "feral" })) return 2;
+		if (AnyOf(id, { "braid", "bun", "ponytail", "long", "noble", "elegant", "curl", "wavy", "updo", "bob", "sleek" })) return 1;
+		return 0;
+	}
+
+	RE::FormID HairId()
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		auto npc = p ? p->GetActorBase() : nullptr;
+		auto hair = npc ? npc->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kHair) : nullptr;
+		return hair ? hair->GetFormID() : 1;
+	}
+
+	bool HelmetOn()
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		if (!p) return false;
+		auto h = p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kHead);
+		if (!h) h = p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kHair);
+		return h && Kw(h, "ArmorHelmet");
+	}
+
+	float Menace(std::vector<std::pair<std::string, int>>* parts, RE::Actor* viewer)
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		if (!p) return 0;
+		float total = 0;
+		auto add = [&](const char* what, float v) {
+			total += v;
+			if (parts && std::lround(v) != 0) parts->emplace_back(what, static_cast<int>(std::lround(v)));
+		};
+		// a beast form says it all
+		const std::string race = Lower(p->GetRace() && p->GetRace()->GetFormEditorID() ? p->GetRace()->GetFormEditorID() : "");
+		if (AnyOf(race, { "werewolfbeast", "vampirebeast" })) add("Beast form", 70);
+		else if (p->GetRace() && Kw(p->GetRace(), "Vampire")) add("Vampire's pallor", 8);
+		// what you wear: every piece has its looks (automatic, or your own value)
+		for (auto o : WornPieces()) {
+			const auto l = Look(o);
+			if (l.fear <= 0) continue;
+			add(o->GetName(), static_cast<float>(l.fear));
+		}
+		// a drawn blade frightens only where people live, out of a fight - and never the companion at your side
+		if (p->AsActorState() && p->AsActorState()->IsWeaponDrawn() && !p->IsInCombat() && InSettlement(p) && !(viewer && viewer->IsPlayerTeammate()))
+			add("Weapon drawn in town", 15);
+		if (auto w = p->GetEquippedObject(false); w && Kw(w, "WeapMaterialDaedric")) add("Daedric blade", 6);
+		// face and body
+		if (Bloody(p)) add("Covered in blood", 10);
+		float paint = 0;
+		const char* paintName = nullptr;
+		for (auto t : p->GetPlayerRuntimeData().tintMasks) {
+			if (!t || t->alpha < 0.2f || t->type != RE::TintMask::Type::kWarPaint || !t->texture) continue;
+			const std::string tex = Lower(t->texture->textureName.c_str());
+			if (tex.find("skull") != std::string::npos) { paint = 10; paintName = "Skull paint"; }
+			else if (paint < 5) { paint = 5; paintName = "War paint"; }
+		}
+		if (paintName) add(paintName, paint);
+		if (p->GetActorBase() && p->GetActorBase()->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kScar)) add("Scars", 4);
+		add("Battle-hardened", std::min(8.0f, static_cast<float>(p->GetLevel()) * 0.15f));
+		return std::clamp(total, 0.0f, 100.0f);
+	}
+
+	// how this person takes your menace: positive = drawn to it, negative = put off
+	float MenaceTaste(int pers)
+	{
+		switch (pers) {
+		case kBold: return 0.30f;
+		case kPassionate: return 0.15f;
+		case kProud: return 0.05f;
+		case kInfatuated: return 0.0f;
+		case kPlayful: return -0.05f;
+		case kDevoted: return -0.10f;
+		case kRomantic: return -0.15f;
+		case kShy: return -0.35f;
+		default: return 0.0f;
+		}
+	}
+
+	// ------------------------------------------------------------------ taste in armor: the material divides opinions
+	namespace
+	{
+		struct StyleDef { const char* name; std::initializer_list<const char*> kws; };
+		const StyleDef kStyles[] = {
+			{ "", {} },
+			{ "Dwemer", { "ArmorMaterialDwarven" } },
+			{ "Elven", { "ArmorMaterialElven", "ArmorMaterialElvenGilded" } },
+			{ "Glass", { "ArmorMaterialGlass" } },
+			{ "Daedric", { "ArmorMaterialDaedric" } },
+			{ "Orcish", { "ArmorMaterialOrcish" } },
+			{ "Nordic", { "DLC2ArmorMaterialNordicHeavy", "DLC2ArmorMaterialNordicLight", "ArmorMaterialSteelPlate" } },
+			{ "Imperial", { "ArmorMaterialImperialHeavy", "ArmorMaterialImperialLight", "ArmorMaterialImperialStudded" } },
+			{ "Stormcloak", { "ArmorMaterialStormcloak", "ArmorMaterialBearStormcloak" } },
+			{ "Thieves' Guild", { "ArmorMaterialThievesGuild", "ArmorMaterialThievesGuildLeader", "ArmorNightingale" } },
+			{ "Ebony", { "ArmorMaterialEbony" } },
+			{ "Dragon", { "ArmorMaterialDragonplate", "ArmorMaterialDragonscale" } },
+			{ "Stalhrim", { "DLC2ArmorMaterialStalhrimHeavy", "DLC2ArmorMaterialStalhrimLight" } },
+		};
+		enum { kStNone, kStDwemer, kStElven, kStGlass, kStDaedric, kStOrcish, kStNordic, kStImperial, kStStorm, kStThief, kStEbony, kStDragon, kStStalhrim, kStCount };
+
+		// what each personality tends to think of a style (-1..1), before her own taste
+		float StyleBias(int pers, int st)
+		{
+			switch (pers) {
+			case kProud: return st == kStElven || st == kStGlass || st == kStImperial || st == kStDragon ? 0.4f : st == kStOrcish || st == kStThief ? -0.4f : 0.0f;
+			case kBold: return st == kStOrcish || st == kStDaedric || st == kStNordic || st == kStDragon ? 0.4f : st == kStElven ? -0.2f : 0.0f;
+			case kRomantic: return st == kStElven || st == kStGlass || st == kStStalhrim ? 0.4f : st == kStDaedric || st == kStOrcish ? -0.4f : 0.0f;
+			case kShy: return st == kStDaedric || st == kStDragon || st == kStOrcish ? -0.5f : st == kStElven ? 0.2f : 0.0f;
+			case kPlayful: return st == kStThief || st == kStGlass || st == kStDwemer ? 0.3f : 0.0f;
+			case kDevoted: return st == kStNordic || st == kStImperial || st == kStStorm ? 0.2f : st == kStThief || st == kStDaedric ? -0.3f : 0.0f;
+			case kPassionate: return st == kStDaedric || st == kStDragon || st == kStGlass ? 0.3f : 0.0f;
+			default: return 0.0f;
+			}
+		}
+		std::uint64_t Hash(std::uint64_t x) { x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ull; x ^= x >> 33; return x; }
+	}
+
+	int ArmorStyle(std::string* name)
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		auto body = p ? p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody) : nullptr;
+		if (!body) return kStNone;
+		for (int st = 1; st < kStCount; ++st)
+			for (auto kw : kStyles[st].kws)
+				if (Kw(body, kw)) { if (name) *name = kStyles[st].name; return st; }
+		return kStNone;
+	}
+
+	// her taste in your armor: -1 can't stand it .. +1 loves it
+	float StyleTaste(RE::Actor* a, int st)
+	{
+		if (!a || st == kStNone) return 0.0f;
+		float t = (static_cast<float>(Hash(static_cast<std::uint64_t>(a->GetFormID()) * 131ull + st) % 1000) / 1000.0f - 0.5f) * 1.2f;   // her own taste
+		t += StyleBias(GetTraits(a).pers, st);
+		// the civil war: the other side's colors are an insult
+		static auto imp = RE::TESForm::LookupByID<RE::TESFaction>(0x0002BF9A);
+		static auto sons = RE::TESForm::LookupByID<RE::TESFaction>(0x0002BF9B);
+		const bool isImp = imp && a->IsInFaction(imp), isSons = sons && a->IsInFaction(sons);
+		if (st == kStImperial) t += isImp ? 0.7f : isSons ? -1.2f : 0.0f;
+		if (st == kStStorm) t += isSons ? 0.7f : isImp ? -1.2f : 0.0f;
+		return std::clamp(t, -1.0f, 1.0f);
+	}
+
+	float StyleEffect(RE::Actor* a, const Rel* r)
+	{
+		const int st = ArmorStyle();
+		if (st == kStNone) return 0.0f;
+		float familiar = 0.0f;
+		if (r) familiar = std::clamp(r->together / 20.0f + r->aff / 150.0f + (r->stage >= kPartner ? 0.4f : 0.0f), 0.0f, 1.0f);
+		return StyleTaste(a, st) * 7.0f * (1.0f - 0.7f * familiar);
+	}
+
+	std::string StyleOpinion(RE::Actor* a)
+	{
+		std::string name;
+		const int st = ArmorStyle(&name);
+		if (st == kStNone) return "";
+		const float t = StyleTaste(a, st);
+		const char* how = t >= 0.5f ? "loves" : t >= 0.15f ? "likes" : t > -0.15f ? "doesn't mind" : t > -0.5f ? "doesn't care for" : "can't stand";
+		return Fill(std::string("{n} ") + how + " your " + name + " armor.", a);
+	}
+
+	// what it does to attraction: strongest with strangers, fading as she gets to know you
+	float MenaceEffect(RE::Actor* a, const Rel* r)
+	{
+		const float m = Menace(nullptr, a);
+		if (m < 1.0f) return 0.0f;
+		float familiar = 0.0f;
+		if (r) familiar = std::clamp(r->together / 20.0f + r->aff / 150.0f + (r->stage >= kPartner ? 0.4f : 0.0f), 0.0f, 1.0f);
+		return m * MenaceTaste(GetTraits(a).pers) * 0.4f * (1.0f - 0.8f * familiar);
+	}
+
+	// partners notice a new hairstyle
+	bool NoticeHair(RE::Actor* a, Rel& r)
+	{
+		const RE::FormID now = HairId();
+		if (r.lastHair == 0) { r.lastHair = now; return false; }
+		if (r.lastHair == now) return false;
+		r.lastHair = now;
+		const int style = HairStyle();
+		static const std::vector<const char*> nice = { "You changed your hair. It suits you.", "New hair? I like it. A lot." };
+		static const std::vector<const char*> wild = { "Your hair… that's certainly bold.", "Did you lose a fight with a sabre cat, or is that on purpose?" };
+		static const std::vector<const char*> shaven = { "Where did all your hair go?", "Shaved it all off? Let me feel… hm. Not bad." };
+		const auto& pool = style == 2 ? wild : style == 3 ? shaven : nice;
+		const auto t = GetTraits(a);
+		Quote(a, Pick(pool), 1);
+		Face(a, style == 2 && t.pers == kShy ? "puzzled" : "smile", 5);
+		spdlog::info("{} noticed the new hairstyle (style {})", Name(a), style);
+		return true;
+	}
+
+	// which voices do the women you could fall for actually have? (named, adult, humanoid, not old) - logged once at start
+	void VoiceCensus()
+	{
+		auto dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) return;
+		std::map<std::string, int> count;
+		std::map<std::string, std::string> example;
+		int total = 0;
+		for (auto npc : dh->GetFormArray<RE::TESNPC>()) {
+			if (!npc || !npc->IsFemale() || !npc->IsUnique() || !npc->GetName() || !*npc->GetName()) continue;
+			auto race = npc->GetRace();
+			if (!race || race->IsChildRace() || !race->HasKeywordString("ActorTypeNPC")) continue;
+			auto vt = npc->GetVoiceType();
+			if (!vt) continue;
+			std::string id = vt->GetFormEditorID() && *vt->GetFormEditorID() ? vt->GetFormEditorID() : "";
+			if (id.empty()) { char b[16]; std::snprintf(b, sizeof(b), "%08X", vt->GetFormID()); id = b; }
+			const std::string low = Lower(id);
+			if (low.find("old") != std::string::npos || low.find("child") != std::string::npos) continue;
+			++count[id];
+			++total;
+			if (!example.contains(id)) example[id] = npc->GetName();
+			else if (example[id].size() < 60) example[id] += ", " + std::string(npc->GetName());
+		}
+		std::vector<std::pair<std::string, int>> v(count.begin(), count.end());
+		std::ranges::sort(v, [](auto& x, auto& y) { return x.second > y.second; });
+		spdlog::info("voice census: {} named adult women", total);
+		for (auto& [id, n] : v) spdlog::info("voice census: {:4} {} ({})", n, id, example[id]);
+	}
+}

@@ -1,0 +1,2463 @@
+// Herzensband - relationship model, rules, texts
+#include "HB.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <cstring>
+#include <unordered_map>
+#include <fstream>
+#include <random>
+#include <sstream>
+
+namespace HB
+{
+	Rendezvous g_rdv;
+	bool g_imported = false;
+
+	namespace
+	{
+		std::recursive_mutex g_lock;
+		std::unordered_map<RE::FormID, Rel> g_rels;
+		std::map<std::string, int, std::less<>> g_cfg;
+		std::mt19937 g_rng{ std::random_device{}() };
+
+		float Clamp(float v, float lo = 0.0f, float hi = 100.0f) { return std::clamp(v, lo, hi); }
+		int ClampI(float v, int lo = 1, int hi = 97) { return std::clamp(static_cast<int>(std::lround(v)), lo, hi); }
+
+		std::uint64_t Mix(std::uint64_t x)
+		{
+			x += 0x9E3779B97F4A7C15ull;
+			x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+			x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+			return x ^ (x >> 31);
+		}
+
+		RE::PlayerCharacter* P() { return RE::PlayerCharacter::GetSingleton(); }
+
+		float DiffMod() { return Cfg("difficulty") == 0 ? 12.0f : (Cfg("difficulty") == 2 ? -12.0f : 0.0f); }
+		float GainMul() { return Cfg("difficulty") == 0 ? 1.4f : (Cfg("difficulty") == 2 ? 0.7f : 1.0f); }
+
+		void Add(float& v, float d) { v = Clamp(v + d); }
+		void Gain(float& v, float d) { v = Clamp(v + (d > 0 ? d * GainMul() : d)); }
+
+		bool HasKw(RE::TESForm* f, std::string_view kw)
+		{
+			auto k = f ? f->As<RE::BGSKeywordForm>() : nullptr;
+			return k && k->HasKeywordString(kw);
+		}
+
+		const char* kPersNames[] = { "Shy", "Passionate", "Romantic", "Playful", "Proud", "Devoted", "Bold", "Infatuated" };
+		const char* kCatNames[] = { "Jewelry & gems", "Flowers & herbs", "Food & drink", "Books", "Weapons & armor", "Clothing", "Potions" };
+	}
+
+	std::recursive_mutex& Lock() { return g_lock; }
+
+	float Rand01() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(g_rng); }
+	std::string Pick(const std::vector<const char*>& pool)
+	{
+		if (pool.empty()) return {};
+		return pool[std::uniform_int_distribution<size_t>(0, pool.size() - 1)(g_rng)];
+	}
+
+	double Now()
+	{
+		auto c = RE::Calendar::GetSingleton();
+		return c ? static_cast<double>(c->GetCurrentGameTime()) : 0.0;
+	}
+	float Hour()
+	{
+		auto c = RE::Calendar::GetSingleton();
+		return c ? c->GetHour() : 12.0f;
+	}
+	int Today() { return static_cast<int>(std::floor(Now())); }
+
+	// ================================================================== settings
+	const std::vector<SettingDef>& SettingDefs()
+	{
+		static const std::vector<SettingDef> defs = {
+			// General & controls
+			{ "hotkey", "Controls", "Key (keyboard)", "Opens Heartbound. Looking at someone opens their page, otherwise the main menu.", 1, 0, 11, 1,
+				{ "Off", "H", "J", "K", "L", "N", "B", "G", "U", "O", "P", "F7" } },
+			{ "padButton", "Controls", "Button (controller)", "Hold to open Heartbound. A short press still goes to the game.", 1, 0, 5, 1,
+				{ "Off", "Hold D-pad down", "Hold D-pad up", "Press & hold left stick", "Press & hold right stick", "Hold Back button" } },
+			{ "keyCode", "MCM", "Key (any)", "Set in the Mod Configuration Menu.", 0, 0, 281, 1, {} },
+			{ "padCode", "MCM", "Controller button (any)", "Set in the Mod Configuration Menu.", 0, 0, 281, 1, {} },
+			{ "padHold", "Controls", "Hold time", "How long the controller button must be held.", 6, 3, 15, 1, {}, "/ s" },
+			{ "difficulty", "Controls", "Difficulty", "How easily hearts are won.", 1, 0, 2, 1, { "Easy", "Normal", "Hard" } },
+			{ "showChances", "Controls", "Show success chances", "Shows the estimated chance in percent in the menu.", 1, 0, 1, 1, {} },
+			{ "sexAuto", "Display", "Intimate scenes run by themselves", "Heartbound leads (OStim auto mode). Off: you choose positions yourself.", 1, 0, 1, 1, { "Off", "On" }, "" },
+			{ "promptTimeout", "Controls", "Time to answer requests", "After this, a request counts as “Not now”. 0 = waits until you answer.", 30, 0, 90, 5, {}, " s" },
+			// Attraction
+			{ "interest", "Attraction", "Who may take an interest in you", "Applies to flirts, admirers and relationships.", 0, 0, 4, 1,
+				{ "Everyone", "Women only", "Men only", "Opposite sex only", "Same sex only" } },
+			{ "npcOrient", "Attraction", "NPCs have their own orientation", "On: each person is straight, bi or gay. Off: everyone is open.", 1, 0, 1, 1, {} },
+			{ "sameSexOpen", "Attraction", "Open to the same sex", "Share of people (with their own orientation) who can fall for their own sex.", 50, 0, 100, 10, {}, " %" },
+			{ "minStageKiss", "Attraction", "Kissing from", "The stage at which kisses become possible.", 3, 1, 4, 1, { "Acquaintance", "Friend", "Smitten", "Partner" } },
+			{ "minStageSex", "Attraction", "Intimacy from", "The stage at which intimacy becomes possible. Strong desire can skip this for affairs.", 3, 2, 6, 1,
+				{ "Friend", "Smitten", "Partner", "Engaged", "Married" } },
+			{ "ffRole", "Attraction", "Woman & woman: leading role", "Who takes the lead. By default bold, proud, playful and passionate women lead (strap-on per OStim settings).", 0, 0, 2, 1,
+				{ "Her nature decides", "She leads", "You lead" } },
+			// Initiative
+			{ "initiative", "Initiative", "Partners show affection on their own", "Hugs, kisses, gifts and more – without you asking.", 1, 0, 1, 1, {} },
+			{ "initMode", "Initiative", "Tender moments", "Whether you are asked first.", 0, 0, 2, 1,
+				{ "Always ask", "Hugs & kisses automatic", "Everything automatic" } },
+			{ "initFreq", "Initiative", "Frequency", "How often someone approaches you.", 2, 1, 4, 1, { "Rarely", "Normal", "Often", "Very often" } },
+			{ "initMinStage", "Initiative", "Initiative from", "The stage at which people take the initiative.", 3, 2, 4, 1, { "Friend", "Smitten", "Partner" } },
+			{ "initSex", "Initiative", "Suggest intimacy too", "Partners may try to seduce you.", 1, 0, 1, 1, {} },
+			{ "initGifts", "Initiative", "Gifts from partners", "Partners sometimes surprise you with little presents.", 1, 0, 1, 1, {} },
+			{ "blockMounted", "Initiative", "Not on horseback", "No advances while you are riding.", 1, 0, 1, 1, {} },
+			{ "blockWeapon", "Initiative", "Not with weapons drawn", "No advances while a weapon or magic is drawn.", 1, 0, 1, 1, {} },
+			{ "blockSneak", "Initiative", "Not while sneaking", "No advances while you are sneaking.", 1, 0, 1, 1, {} },
+			// Admirers
+			{ "admirers", "Admirers", "Admirers", "Strangers who find you attractive cast glances your way or speak to you.", 2, 0, 3, 1,
+				{ "Off", "Rarely", "Normal", "Often" } },
+			{ "affairs", "Admirers", "Secret trysts", "People may invite you to meet at night – behind the houses or at their home.", 1, 0, 1, 1, {} },
+			{ "admirerMin", "Admirers", "Minimum attraction", "How strongly someone must be drawn to you before they make a move.", 45, 30, 90, 5, {}, "" },
+			// Jealousy
+			{ "jealousy", "Jealousy", "Jealousy", "Partners react when they see you with others.", 1, 0, 1, 1, {} },
+			{ "polyMode", "Jealousy", "Multiple partners", "How partners feel about there being others.", 1, 0, 2, 1,
+				{ "No one accepts it", "Depends on personality", "Everyone accepts it" } },
+			{ "jealStrength", "Jealousy", "Strength", "How fiercely jealousy strikes.", 1, 0, 2, 1, { "Mild", "Normal", "Strong" } },
+			{ "breakups", "Jealousy", "Breakups possible", "When deeply hurt, someone may end the relationship.", 1, 0, 1, 1, {} },
+			{ "maxPartners", "Jealousy", "Maximum partners", "0 = unlimited.", 0, 0, 10, 1, {}, "" },
+			// Bed
+			{ "bed", "Bed & Sleep", "Partners join you in bed", "When you lie in bed (e.g. with Go To Bed), a partner may join you.", 1, 0, 1, 1, {} },
+			{ "bedDoubleOnly", "Bed & Sleep", "Double beds only", "No one joins you in a single bed.", 0, 0, 1, 1, {} },
+			{ "bedMinStage", "Bed & Sleep", "Into bed from", "The stage at which someone joins you in bed.", 4, 3, 4, 1, { "Smitten", "Partner" } },
+			{ "sleepAfter", "Bed & Sleep", "After a bed scene", "Who takes care of falling asleep together.", 0, 0, 2, 1,
+				{ "Automatic (Aftercare, if installed)", "Heartbound asks", "Nothing" } },
+			// Drinking
+			{ "drunk", "Drinking", "Drinking & drunkenness", "Heartbound's own alcohol: drunk stages, swaying, blurred sight, throwing up - for you and everyone. Off: drinks are only food again (for another drunk mod).", 1, 0, 1, 1, {} },
+			// Display
+			{ "toasts", "Display", "Show notifications", "Short messages at the top of the screen.", 1, 0, 1, 1, {} },
+			{ "quotes", "Display", "Show NPC lines", "What people say to you appears as a quote.", 1, 0, 1, 1, {} },
+			{ "voice", "Display", "Spoken lines", "People say their lines out loud. Heartbound's own voices (made with ElevenLabs) - similar to Skyrim's, but not the original actors.", 1, 0, 1, 1, {} },
+			{ "expressions", "Display", "Facial expressions", "Smiles, blushes, jealousy (MfgFix NG).", 1, 0, 1, 1, {} },
+			{ "dialogueCam", "Display", "Dialogue camera", "Hold Activate on someone: you turn to each other and the camera moves in close, like a Skyrim conversation.", 1, 0, 1, 1, {} },
+			{ "emotes", "Display", "Hearts over heads", "A heart, broken heart or little cloud above someone when they react to you.", 1, 0, 1, 1, {} },
+			{ "guide", "Display", "Guide to dates", "Shows direction and distance to the agreed meeting place.", 1, 0, 1, 1, {} },
+			{ "camDefault", "Display", "Camera in scenes", "Free camera by default; the Heartbound key switches to first person (POV) during a scene.", 1, 0, 2, 1,
+				{ "OStim's camera", "Free camera", "First person (POV)" } },
+		};
+		return defs;
+	}
+
+	static const SettingDef* Def(std::string_view key)
+	{
+		for (auto& d : SettingDefs())
+			if (key == d.key) return &d;
+		return nullptr;
+	}
+
+	// the hotkey choice is stored as its index; map index -> DirectInput code
+	int HotkeyCode(int idx)
+	{
+		static const int codes[] = { 0, 35, 36, 37, 38, 49, 48, 34, 22, 24, 25, 65 };
+		return idx >= 0 && idx < 12 ? codes[idx] : 0;
+	}
+
+	int Cfg(std::string_view key)
+	{
+		std::scoped_lock l(g_lock);
+		if (auto it = g_cfg.find(key); it != g_cfg.end()) return it->second;
+		if (auto d = Def(key)) return d->def;
+		// Papyrus hands keys over in any case ("camdefault"): match without case
+		for (auto& [k, v] : g_cfg)
+			if (_stricmp(k.c_str(), std::string(key).c_str()) == 0) return v;
+		for (auto& d : SettingDefs())
+			if (_stricmp(d.key, std::string(key).c_str()) == 0) return d.def;
+		return 0;
+	}
+
+	static std::filesystem::path CfgPath()
+	{
+		wchar_t exe[MAX_PATH]{};
+		GetModuleFileNameW(nullptr, exe, MAX_PATH);
+		return std::filesystem::path(exe).parent_path() / "Data" / "SKSE" / "Plugins" / "Herzensband" / "Herzensband.ini";
+	}
+
+	void SetCfg(std::string_view key, int value)
+	{
+		std::scoped_lock l(g_lock);
+		if (auto d = Def(key)) value = std::clamp(value, d->min, d->max);
+		g_cfg[std::string(key)] = value;
+		SaveSettings();
+	}
+
+	void LoadSettings()
+	{
+		std::scoped_lock l(g_lock);
+		for (auto& d : SettingDefs()) g_cfg[d.key] = d.def;
+		std::ifstream f(CfgPath());
+		std::string line;
+		bool camV2 = false;
+		while (std::getline(f, line)) {
+			if (line.starts_with("camV2=")) camV2 = true;
+			auto p = line.find('=');
+			if (p == std::string::npos || line[0] == ';' || line[0] == '[') continue;
+			auto k = line.substr(0, p);
+			try {
+				int v = std::stoi(line.substr(p + 1));
+				if (k == "promptTimeout" && v == 12) v = 30;   // the old default was too short to read
+				if (auto d = Def(k)) g_cfg[k] = std::clamp(v, d->min, d->max);
+			} catch (...) {}
+		}
+		if (!camV2) g_cfg["camDefault"] = 1;   // once: Heartbound now runs its own free camera
+	}
+
+	void SaveSettings()
+	{
+		std::scoped_lock l(g_lock);
+		std::error_code ec;
+		std::filesystem::create_directories(CfgPath().parent_path(), ec);
+		std::ofstream f(CfgPath(), std::ios::trunc);
+		f << "; Herzensband (Heartbound) - settings (can be changed in game via the Heartbound menu)\n[Herzensband]\n";
+		for (auto& d : SettingDefs()) f << d.key << '=' << Cfg(d.key) << '\n';
+		f << "camV2=1\n";
+	}
+
+	// ================================================================== people
+	bool IsFemale(RE::Actor* a)
+	{
+		auto b = a ? a->GetActorBase() : nullptr;
+		return b && b->GetSex() == RE::SEX::kFemale;
+	}
+
+	std::string GameStr(const char* s)
+	{
+		if (!s || !*s) return {};
+		const int n = static_cast<int>(std::strlen(s));
+		if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, n, nullptr, 0) > 0) return s;   // already UTF-8
+		const int wn = MultiByteToWideChar(1252, 0, s, n, nullptr, 0);
+		std::wstring w(static_cast<size_t>(wn), L'\0');
+		MultiByteToWideChar(1252, 0, s, n, w.data(), wn);
+		const int un = WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, nullptr, 0, nullptr, nullptr);
+		std::string u(static_cast<size_t>(un), '\0');
+		WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, u.data(), un, nullptr, nullptr);
+		return u;
+	}
+
+	std::string Name(RE::Actor* a)
+	{
+		if (!a) return "?";
+		auto n = GameStr(a->GetDisplayFullName());
+		// name-hiding mods (NPCs Names Distributor) show "Female Nord" until introduced -
+		// once you know someone, Heartbound uses the real name
+		if (auto base = a->GetActorBase()) {
+			auto real = GameStr(base->GetFullName());
+			if (!real.empty() && real != n) {
+				Rel* r = FindRel(a->GetFormID());
+				if (n.empty() || (r && (r->aff >= 10 || r->stage >= kAcquaint))) return real;
+			}
+		}
+		return n.empty() ? "Someone" : n;
+	}
+
+	bool IsRomanceable(RE::Actor* a)
+	{
+		if (!a || a->IsPlayerRef() || a->IsDead() || a->IsDisabled()) return false;
+		auto race = a->GetRace();
+		if (!race || race->IsChildRace() || !race->HasKeywordString("ActorTypeNPC")) return false;
+		if (a->IsSummoned() || a->IsCommandedActor()) return false;
+		return true;
+	}
+
+	Traits GetTraits(RE::Actor* a)
+	{
+		Traits t;
+		if (!a) return t;
+		const std::uint64_t s = Mix(static_cast<std::uint64_t>(a->GetFormID()) * 2654435761ull + 77);
+		t.pers = static_cast<int>(s % kPersCount);
+		t.likes = static_cast<int>((s >> 8) % kCatCount);
+		t.dislikes = static_cast<int>((t.likes + 1 + (s >> 16) % (kCatCount - 1)) % kCatCount);
+		t.libido = 15 + static_cast<int>((s >> 24) % 81);
+		t.taste = static_cast<int>((s >> 32) % 31) - 15;
+		if (Cfg("npcOrient")) {
+			const int r = static_cast<int>((s >> 40) % 100);
+			const int open = Cfg("sameSexOpen");             // % of people open to their own sex
+			const int gay = open * 3 / 10;
+			t.orient = r < 100 - open ? 0 : (r < 100 - gay ? 1 : 2);
+		} else {
+			t.orient = 1;
+		}
+		const int polyChance = (t.pers == kPassionate || t.pers == kPlayful) ? 45 : (t.pers == kDevoted ? 0 : 22);
+		t.poly = static_cast<int>((s >> 48) % 100) < polyChance;
+		if (t.pers == kPassionate) t.libido = std::min(100, t.libido + 15);
+		if (t.pers == kShy) t.libido = std::max(5, t.libido - 10);
+		if (auto sp = FindSpecial(a)) {
+			t.pers = sp->pers; t.likes = sp->likes; t.dislikes = sp->dislikes; t.libido = sp->libido; t.poly = sp->poly;
+			if (Cfg("npcOrient")) t.orient = sp->orient;
+		}
+		return t;
+	}
+
+	Rel* FindRel(RE::FormID id)
+	{
+		std::scoped_lock l(g_lock);
+		auto it = g_rels.find(id);
+		return it == g_rels.end() ? nullptr : &it->second;
+	}
+
+	std::vector<std::pair<RE::FormID, Rel*>> AllRels()
+	{
+		std::scoped_lock l(g_lock);
+		std::vector<std::pair<RE::FormID, Rel*>> v;
+		for (auto& [id, r] : g_rels) v.emplace_back(id, &r);
+		return v;
+	}
+
+	static bool InFaction(RE::Actor* a, RE::FormID fid)
+	{
+		auto f = RE::TESForm::LookupByID<RE::TESFaction>(fid);
+		return a && f && a->IsInFaction(f);
+	}
+
+	Rel& GetRel(RE::Actor* a)
+	{
+		std::scoped_lock l(g_lock);
+		auto [it, fresh] = g_rels.try_emplace(a->GetFormID());
+		Rel& r = it->second;
+		if (fresh) {
+			r.firstMet = Now();
+			r.lastSeen = Now();
+			r.lastDecay = Today();
+			// vanilla relationship as the starting point
+			auto pb = P()->GetActorBase();
+			auto nb = a->GetActorBase();
+			if (pb && nb) {
+				if (auto rel = RE::BGSRelationship::GetRelationship(nb, pb)) {
+					switch (rel->level.get()) {
+					case RE::BGSRelationship::RELATIONSHIP_LEVEL::kLover: r.aff = 70; r.trust = 60; r.desire = 40; break;
+					case RE::BGSRelationship::RELATIONSHIP_LEVEL::kAlly: r.aff = 45; r.trust = 50; break;
+					case RE::BGSRelationship::RELATIONSHIP_LEVEL::kConfidant: r.aff = 40; r.trust = 45; break;
+					case RE::BGSRelationship::RELATIONSHIP_LEVEL::kFriend: r.aff = 30; r.trust = 35; break;
+					case RE::BGSRelationship::RELATIONSHIP_LEVEL::kAcquaintance: r.aff = 12; break;
+					default: break;
+					}
+				}
+			}
+			if (a->IsPlayerTeammate()) r.aff = std::max(r.aff, 25.0f), r.trust = std::max(r.trust, 40.0f);
+			if (InFaction(a, 0xC6472)) {   // PlayerMarriedFaction: vanilla spouse
+				r.stage = kMarried;
+				r.aff = std::max(r.aff, 80.0f);
+				r.trust = std::max(r.trust, 70.0f);
+				r.desire = std::max(r.desire, 40.0f);
+			}
+			LegendeFirstMeeting(a, r);   // what she has heard of you (Legende, if installed)
+			if (r.stage < kPartner) r.stage = AutoStage(r, InterestAllowed(a));
+			LegendeBaseline(a, r);
+			spdlog::info("new relationship {} {:08X} aff {} stage {}", Name(a), a->GetFormID(), r.aff, r.stage);
+		}
+		return r;
+	}
+
+	bool InterestAllowed(RE::Actor* a)
+	{
+		if (!a) return false;
+		if (auto r = FindRel(a->GetFormID()); r && r->stage >= kPartner) return true;
+		const bool nf = IsFemale(a), pf = IsFemale(P());
+		switch (Cfg("interest")) {
+		case 1: if (!nf) return false; break;
+		case 2: if (nf) return false; break;
+		case 3: if (nf == pf) return false; break;
+		case 4: if (nf != pf) return false; break;
+		default: break;
+		}
+		const auto t = GetTraits(a);
+		if (t.orient == 0 && nf == pf) return false;
+		if (t.orient == 2 && nf != pf) return false;
+		return true;
+	}
+
+	static std::string Lower(std::string s)
+	{
+		std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		return s;
+	}
+
+	template <class F>
+	static void ForEachEffect(RE::Actor* a, F&& f)
+	{
+		if (!a) return;
+		auto mt = a->AsMagicTarget();
+		if (!mt) return;
+		if (auto list = mt->GetActiveEffectList())
+			for (auto ae : *list)
+				if (ae && ae->GetBaseObject() && !ae->flags.any(RE::ActiveEffect::Flag::kInactive)) f(ae->GetBaseObject());
+	}
+
+	// -1 unknown/no mod, 0 freshly clean ... 4 filthy
+	int DirtTier(RE::Actor* a)
+	{
+		static std::array<RE::FormID, 5> bis{};
+		static bool init = false;
+		if (!init) {
+			init = true;
+			if (auto dh = RE::TESDataHandler::GetSingleton()) {
+				const RE::FormID ids[5] = { 0x26, 0x27, 0x28, 0x29, 0x4B };
+				for (int i = 0; i < 5; ++i)
+					if (auto f = dh->LookupForm(ids[i], "Bathing in Skyrim.esp")) bis[i] = f->GetFormID();
+			}
+		}
+		int tier = -1;
+		ForEachEffect(a, [&](RE::EffectSetting* mg) {
+			for (int i = 0; i < 5; ++i)
+				if (bis[i] && mg->GetFormID() == bis[i]) tier = std::max(tier, i);
+			if (tier < 0) {   // Dirt and Blood and similar: by name ("Dirt 1".."Dirt 4")
+				const auto n = Lower(mg->GetFullName());
+				if (n.find("over time") != std::string::npos) return;
+				if (n.find("dirt") != std::string::npos || n.find("schmutz") != std::string::npos || n.find("dreck") != std::string::npos) {
+					int lvl = 2;
+					for (char c : n) if (c >= '1' && c <= '4') lvl = c - '0';
+					tier = std::max(tier, lvl);
+				}
+			}
+		});
+		return tier;
+	}
+
+	bool Bloody(RE::Actor* a)
+	{
+		bool b = false;
+		ForEachEffect(a, [&](RE::EffectSetting* mg) {
+			const auto n = Lower(mg->GetFullName());
+			if ((n.find("blood") != std::string::npos || n.find("blutig") != std::string::npos) && n.find("ancient") == std::string::npos && n.find("silver") == std::string::npos) b = true;
+		});
+		return b;
+	}
+
+	bool Scented(RE::Actor* a)
+	{
+		bool b = false;
+		ForEachEffect(a, [&](RE::EffectSetting* mg) {
+			const auto n = Lower(mg->GetFullName());
+			if (n.find("lavender") != std::string::npos || n.find("rose") != std::string::npos || n.find("scent") != std::string::npos || n.find("perfume") != std::string::npos) b = true;
+		});
+		return b;
+	}
+
+	float Charm(std::vector<std::pair<std::string, int>>* parts)
+	{
+		auto p = P();
+		if (!p) return 0;
+		float total = 10;
+		auto add = [&](const char* what, float v) {
+			total += v;
+			if (parts && std::lround(v) != 0) parts->emplace_back(what, static_cast<int>(std::lround(v)));
+		};
+		if (parts) parts->emplace_back("Base", 10);
+		const float speech = p->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSpeech);
+		add("Speech", std::min(30.0f, speech * 0.3f));
+		add("Experience", std::min(15.0f, static_cast<float>(p->GetLevel()) * 0.25f));
+		int fame = 0;
+		for (RE::FormID q : { 0x46EF2u, 0x1CEF6u, 0x1F258u, 0x21555u, 0x1EA59u })
+			if (auto quest = RE::TESForm::LookupByID<RE::TESQuest>(q); quest && quest->IsCompleted()) fame += 3;
+		add("Fame", static_cast<float>(fame));
+		float gear = 0;
+		int jewels = 0;
+		bool mara = false;
+		const bool dressed = p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody) != nullptr;
+		if (!dressed) add("Barely dressed", -15);
+		for (auto& [obj, data] : p->GetInventory()) {
+			if (!obj || !data.second || !data.second->IsWorn() || !obj->IsArmor()) continue;
+			gear += static_cast<float>(std::max(0, obj->GetGoldValue()));
+			if (HasKw(obj, "ArmorJewelry") || HasKw(obj, "VendorItemJewelry")) ++jewels;
+			if (obj->GetFormID() == 0xC891B) mara = true;
+		}
+		add("Clothing & gear", std::min(15.0f, std::log2(1.0f + gear / 60.0f) * 3.0f));
+		add("Your outfit", static_cast<float>(OutfitAttraction()));   // per piece, Fable-style (fine, elegant, shabby, your own values)
+		add("Jewelry", std::min(8.0f, jewels * 4.0f));
+		if (mara) add("Amulet of Mara", 6);
+		// cleanliness: Bathing in Skyrim (Renewed) tiers, Dirt and Blood by effect name
+		const int tier = DirtTier(p);
+		switch (tier) {
+		case 0: add("Freshly bathed", 6); break;
+		case 2: add("A little dirty", -5); break;
+		case 3: add("Dirty", -12); break;
+		case 4: add("Filthy", -20); break;
+		default: break;
+		}
+		if (Bloody(p)) add("Covered in blood", -10);
+		if (Scented(p)) add("Scented soap", 4);
+		return Clamp(total);
+	}
+
+	bool InInn()
+	{
+		auto p = P();
+		auto loc = p ? p->GetCurrentLocation() : nullptr;
+		for (; loc; loc = loc->parentLoc)
+			if (loc->HasKeywordString("LocTypeInn")) return true;
+		return false;
+	}
+
+	float Attraction(RE::Actor* a)
+	{
+		if (!a || !InterestAllowed(a)) return 0;
+		const auto t = GetTraits(a);
+		float v = 16 + Charm() * 0.5f + t.taste + t.libido * 0.12f;
+		if (a->GetRace() == P()->GetRace()) v += 6;
+		if (t.pers == kPassionate) v += 6;
+		if (t.pers == kShy) v -= 4;
+		const Rel* r = FindRel(a->GetFormID());
+		if (r) v += r->desire * 0.15f + r->aff * 0.05f + r->spark - r->fear * 0.5f;
+		v += MenaceEffect(a, r);   // fearsome looks: the bold are drawn in, the shy shrink back
+		v += StyleEffect(a, r);    // her taste in your armor: Dwemer, Elven, Imperial … divides opinions
+		if (const auto lm = GetLegendeMod(a); lm.valid) v += lm.attraction + lm.charm * 0.5f;   // your reputation (Legende)
+		// beer goggles: after a few drinks you look better than you are (the mean drunk sees no one kindly)
+		if (const int dl = DrunkLevel(a); dl > 0) {
+			const int n = DrunkNature(a);
+			v += (n == 3 ? 0.0f : n == 2 ? 3.0f : n == 1 ? 9.0f : 6.0f) * static_cast<float>(n == 4 ? std::min(3, dl + 1) : dl);
+		}
+		return Clamp(v);
+	}
+
+	// how open someone is to seeing a friend differently (some never will)
+	static float Openness(RE::Actor* a)
+	{
+		const auto t = GetTraits(a);
+		if (Mix(static_cast<std::uint64_t>(a->GetFormID()) + 4242) % 100 < 20) return 0.0f;   // set in their ways
+		switch (t.pers) {
+		case kPlayful: return 1.3f;
+		case kRomantic: return 1.2f;
+		case kPassionate: return 1.0f;
+		case kShy: return 0.8f;
+		case kDevoted: return 0.6f;
+		case kBold: return 1.1f;
+		case kInfatuated: return 1.5f;
+		default: return 0.4f;
+		}
+	}
+
+	void AddSpark(RE::Actor* a, Rel& r, float amount)
+	{
+		if (!a || !InterestAllowed(a) || r.movedOn) return;
+		const float o = Openness(a);
+		if (o <= 0) return;
+		r.spark = std::clamp(r.spark + amount * o, 0.0f, 30.0f);
+		if (r.friendzoned && r.spark >= 18.0f && Attraction(a) >= 50.0f) {
+			r.friendzoned = false;
+			r.desire = std::max(r.desire, 20.0f);
+			Toast(Fill("Lately {n} looks at you differently... as if {he} saw you for the first time.", a), 1);
+			Face(a, "blush", 6);
+			spdlog::info("{} left the friendzone (spark {:.1f})", Name(a), r.spark);
+		}
+	}
+
+	int AutoStage(const Rel& r, bool interested)
+	{
+		if (r.stage >= kPartner) return r.stage;
+		if (r.aff < 10) return kStranger;
+		if (r.aff < 30) return kAcquaint;
+		if (r.aff < 50) return kFriend;
+		return (interested && !r.movedOn && !r.heartbroken && r.desire >= 25) ? kSmitten : kFriend;
+	}
+
+	// every personality takes a broken heart differently
+	void Heartbreak(RE::Actor* a, Rel& r, bool byPlayer)
+	{
+		const auto t = GetTraits(a);
+		const double now = Now();
+		r.heartbroken = true; r.secret = false; r.confessed = true;
+		StressAdd(20.0f, "a broken heart");
+		r.desire = 0; r.jeal = 0; r.lastHurt = now;
+		SpecialBreakup(a);
+		float days = 7;
+		const char* line = "I see. Forget I said anything.";
+		bool leaves = false;
+		switch (t.pers) {
+		case kProud:      days = 2;  line = byPlayer ? "Fine. Your loss - not mine." : "Then we never had this conversation. Understood?"; leaves = true; break;
+		case kPassionate: days = 5;  line = byPlayer ? "After everything? Get out of my sight!" : "Don't. Don't you dare look at me like that."; leaves = Rand01() < 0.7f; break;
+		case kPlayful:    days = 2;  line = byPlayer ? "Huh. Well... it was fun while it lasted." : "Ha... well. Can't blame a girl for trying, right?"; break;
+		case kShy:        days = 10; line = "..."; break;
+		case kRomantic:   days = 12; line = byPlayer ? "I thought we were forever. I was a fool." : "I wrote you a letter, you know. I'll burn it tonight."; leaves = Rand01() < 0.4f; break;
+		case kDevoted:    days = 18; line = byPlayer ? "If you ever change your mind... I'll still be here." : "It doesn't change anything. I'll still stand by you."; break;
+		case kBold:       days = 3;  line = byPlayer ? "Your loss. There are others who'd kill for what you just threw away." : "Hm. Your loss, not mine."; leaves = Rand01() < 0.3f; break;
+		case kInfatuated:
+			// she does not give up - not yet. After many rejections, perhaps.
+			if (!byPlayer && r.rejections < 6 && Rand01() > 0.12f * static_cast<float>(r.rejections)) {
+				r.heartbroken = false; r.secret = true; r.confessed = false; r.stage = kSmitten;
+				r.desire = std::max(r.desire, 50.0f);
+				r.blockedUntil = now + 1.5 + Rand01() * 2.0;
+				static const std::vector<const char*> again = { "You don't mean that. You'll see. One day you'll see.", "I'll wait. I'll always wait for you.",
+					"No... no, you're just tired. I'll ask you again. I will.", "Then I'll love you enough for both of us." };
+				Quote(a, Pick(again), 2);
+				Face(a, "sad", 6);
+				spdlog::info("infatuated {} keeps hoping (rejections {})", Name(a), r.rejections);
+				return;
+			}
+			days = 25; line = "Fine. FINE. I'll stop. Are you happy now?"; break;
+		}
+		if (!IsFemale(a) && t.pers == kPlayful && !byPlayer) line = "Ha... well. Can't blame a man for trying, right?";
+		r.healDay = now + days;
+		r.blockedUntil = now + days;
+		Quote(a, line, 2);
+		Face(a, t.pers == kProud || t.pers == kPassionate ? "angry" : "sad", 10);
+		if (leaves && a->IsPlayerTeammate()) {
+			Quote(a, "I can't stay near you right now. Don't follow me.", 2);
+			Toast(Fill("{n} no longer wants to travel with you.", a), 2);
+			SendEvent("HB_Initiative", "leave", 0, a);
+		}
+		spdlog::info("heartbreak {} pers {} heals in {} days", Name(a), PersName(t.pers), days);
+	}
+
+	static void HealHeart(RE::Actor* a, Rel& r)
+	{
+		r.heartbroken = false;
+		const auto t = GetTraits(a);
+		// some get over it and close the door for good, others keep a spark of hope
+		float hope = 0.15f;
+		switch (t.pers) {
+		case kProud: hope = 0.0f; break;
+		case kPassionate: hope = 0.15f; break;
+		case kPlayful: hope = 0.6f; break;
+		case kShy: hope = 0.45f; break;
+		case kRomantic: hope = 0.5f; break;
+		case kDevoted: hope = 0.85f; break;
+		case kBold: hope = 0.4f; break;
+		case kInfatuated: hope = 1.0f; break;
+		}
+		if (r.rejections >= 2) hope *= 0.3f;
+		if (Rand01() < hope) {
+			r.desire = 15;
+			Toast(Fill("{n} seems to have found peace with you again.", a), 0);
+		} else {
+			r.movedOn = true;
+			Toast(Fill("{n} is over you. {He} is friendly - but nothing more.", a), 0);
+		}
+		spdlog::info("heart healed {} -> movedOn {}", Name(a), r.movedOn);
+	}
+
+	const char* StageName(int stage, bool female)
+	{
+		switch (stage) {
+		case kStranger: return "Stranger";
+		case kAcquaint: return "Acquaintance";
+		case kFriend: return "Friend";
+		case kSmitten: return "Smitten";
+		case kPartner: return "Partner";
+		case kEngaged: return "Engaged";
+		case kMarried: return female ? "Wife" : "Husband";
+		default: return "?";
+		}
+	}
+	const char* PersName(int p) { return p >= 0 && p < kPersCount ? kPersNames[p] : "?"; }
+	const char* CatName(int c) { return c >= 0 && c < kCatCount ? kCatNames[c] : "Other"; }
+
+	std::string Fill(std::string s, RE::Actor* a)
+	{
+		const bool f = IsFemale(a);
+		const std::pair<const char*, const char*> rep[] = {
+			{ "{n}", nullptr }, { "{he}", f ? "she" : "he" }, { "{He}", f ? "She" : "He" }, { "{him}", f ? "her" : "him" },
+			{ "{his}", f ? "her" : "his" }, { "{His}", f ? "Her" : "His" }, { "{himself}", f ? "herself" : "himself" }
+		};
+        for (auto& [k, v] : rep) {
+			const std::string val = v ? v : Name(a);
+			for (size_t p = s.find(k); p != std::string::npos; p = s.find(k, p + val.size())) s.replace(p, std::strlen(k), val);
+		}
+		return s;
+	}
+
+	void UpdateStage(RE::Actor* a, Rel& r, bool announce)
+	{
+		if (r.stage >= kPartner) return;
+		const int ns = AutoStage(r, InterestAllowed(a));
+		if (ns == r.stage) return;
+		const int old = r.stage;
+		r.stage = ns;
+		if (!announce) return;
+		if (ns > old) {
+			if (ns == kSmitten) {
+				if (!r.confessed && r.kisses == 0 && r.lastFlirt < 0 && r.intimate == 0) {
+					r.secret = true;   // no announcement - only little signs, until the confession
+					spdlog::info("{} secretly fell in love", Name(a));
+				} else {
+					Toast(Fill("♥ {n} has fallen for you.", a), 4);
+					Face(a, "love", 6);
+				}
+			} else if (ns == kFriend) {
+				Toast(Fill("You and {n} are friends now.", a), 4);
+			} else if (ns == kAcquaint) {
+				Toast(Fill("You have made {n}'s acquaintance.", a), 0);
+			}
+		} else if (old == kSmitten) {
+			if (!r.secret) Toast(Fill("{n}'s feelings for you have cooled.", a), 2);
+			r.secret = false;
+		}
+	}
+
+	int ShownStage(const Rel& r) { return (r.secret && r.stage == kSmitten) ? kFriend : r.stage; }
+
+	bool AcceptsOthers(RE::Actor* a, const Rel& r)
+	{
+		const int mode = Cfg("polyMode");
+		if (mode == 2) return true;
+		if (mode == 0) return false;
+		if (r.polyOverride >= 0) return r.polyOverride == 1;
+		return GetTraits(a).poly;
+	}
+
+	int PartnerCount()
+	{
+		std::scoped_lock l(g_lock);
+		int n = 0;
+		for (auto& [id, r] : g_rels)
+			if (r.stage >= kPartner) ++n;
+		return n;
+	}
+
+	std::string MoodKey(const Rel& r)
+	{
+		const double now = Now();
+		if (r.jeal >= 50) return "jealous";
+		if (now - r.lastHurt < 0.5) return "hurt";
+		if (r.stage >= kSmitten && r.desire >= 70) return "longing";
+		if (r.aff >= 80) return "love";
+		if (r.aff >= 50) return "fond";
+		if (r.aff >= 25) return "friendly";
+		return "reserved";
+	}
+
+	std::string MoodText(RE::Actor* a, const Rel& r)
+	{
+		const auto k = MoodKey(r);
+		if (r.heartbroken && r.stage < kPartner) return Fill("{He} keeps {his} distance. The rejection still hurts.", a);
+		if (r.movedOn && r.stage < kPartner) return Fill("{He} has moved on. Friendly, but the door is closed.", a);
+		if (r.friendzoned && r.stage < kPartner) return Fill("{He} sees you as a good friend - nothing more. For now.", a);
+		if (r.neglected) return Fill("{He} feels neglected - you have hardly been there for {him}.", a);
+		if (r.secret && r.stage == kSmitten) {
+			if (r.jeal >= 30) return Fill("{He} has been quiet lately. Something about you and others seems to bother {him}.", a);
+			return Fill("Sometimes you catch {him} looking at you - and {he} quickly looks away.", a);
+		}
+		if (k == "jealous") return Fill("{He} seems hurt and withdrawn. Jealousy gnaws at {him}.", a);
+		if (k == "hurt") return Fill("{He} is hurt and avoids your gaze.", a);
+		if (k == "longing") return Fill("{His} gaze lingers on your lips.", a);
+		if (k == "love") return Fill("{He} lights up the moment {he} sees you.", a);
+		if (k == "fond") return Fill("{He} loves being close to you.", a);
+		if (k == "friendly") return Fill("{He} is warm and friendly toward you.", a);
+		return Fill("{He} is still reserved around you.", a);
+	}
+
+	// ================================================================== chances
+	namespace
+	{
+		int PersMod(int pers, const std::string& act)
+		{
+			if (pers == kShy) return act == "flirt" ? -10 : act == "compliment" ? 6 : act == "kiss" ? -6 : act == "intimate" ? -10 : 0;
+			if (pers == kPassionate) return act == "flirt" ? 10 : act == "intimate" ? 15 : act == "kiss" ? 6 : 0;
+			if (pers == kRomantic) return act == "compliment" ? 10 : act == "kiss" ? 6 : act == "propose" ? 10 : act == "date" ? 10 : 0;
+			if (pers == kPlayful) return act == "flirt" ? 12 : act == "talk" ? 4 : 0;
+			if (pers == kProud) return act == "compliment" ? -10 : act == "apologize" ? -15 : act == "relationship" ? -6 : 0;
+			if (pers == kDevoted) return act == "relationship" ? 10 : act == "propose" ? 8 : act == "flirt" ? -4 : 0;
+			if (pers == kBold) return act == "flirt" ? 12 : act == "intimate" ? 18 : act == "kiss" ? 8 : act == "compliment" ? -4 : 0;
+			if (pers == kInfatuated) return act == "flirt" ? 15 : act == "relationship" ? 15 : act == "compliment" ? 10 : act == "kiss" ? 10 : act == "date" ? 12 : 0;
+			return 0;
+		}
+
+		bool Near(RE::Actor* a, float dist = 500.0f)
+		{
+			return a && a->Is3DLoaded() && a->GetPosition().GetDistance(P()->GetPosition()) <= dist;
+		}
+
+		struct Eval
+		{
+			int chance = -1;
+			std::string reason;
+		};
+
+		Eval Evaluate(RE::Actor* a, const std::string& act)
+		{
+			Eval e;
+			if (!a) return e;
+			std::scoped_lock l(g_lock);
+			Rel* rp = FindRel(a->GetFormID());
+			Rel tmp;
+			const Rel& r = rp ? *rp : tmp;
+			const auto t = GetTraits(a);
+			const bool interested = InterestAllowed(a);
+			const float attr = Attraction(a);
+			const float charm = Charm() + GetLegendeMod(a).charm;   // reputation (Legende) counts as charm with her
+			const double now = Now();
+			const int pm = PersMod(t.pers, act) + static_cast<int>(DiffMod());
+			const bool partner = r.stage >= kPartner;
+			auto need = [&](bool ok, const std::string& why) { if (!ok && e.reason.empty()) e.reason = why; return ok; };
+			const bool romance = act == "flirt" || act == "kiss" || act == "intimate" || act == "date" || act == "relationship" || act == "bed";
+			if (romance && !partner) {
+				if (r.movedOn) need(false, Fill("{He} is over you - and wants to keep it that way.", a));
+				else if (r.heartbroken) need(false, Fill("{His} heart is still broken. Give {him} time.", a));
+			}
+			const int fzPenalty = (romance && r.friendzoned && !partner) ? 35 : 0;
+			{
+				// her husband is right here: nothing that would give the two of you away
+				RE::Actor* sn = nullptr;
+				if (auto sp = Spouse(a, &sn); sp && sn) {
+					const bool giveaway = act == "flirt" || act == "kiss" || act == "intimate" || act == "bed" || act == "hands" || act == "embrace" || act == "carry" || act == "whisper" || act == "dance";
+					if (giveaway) need(false, Fill(std::string("Not with {his} ") + (sp->IsFemale() ? "wife" : "husband") + " right there!", a));
+				}
+			}
+
+			if (act == "talk") {
+				e.chance = 100;
+			} else if (act == "compliment") {
+				need(now - r.lastCompliment > 0.25, "You paid a compliment only a little while ago.");
+				e.chance = ClampI(35 + charm * 0.35f + r.aff * 0.35f + pm, 5, 97);
+			} else if (act == "flirt") {
+				need(interested, Fill("{He} has no romantic interest in you.", a));
+				need(now - r.lastFlirt > 0.12, "Give it some time before flirting again.");
+				e.chance = ClampI(12 + charm * 0.3f + r.aff * 0.35f + attr * 0.35f + pm, 3, 97);
+			} else if (act == "gift") {
+				e.chance = 100;
+			} else if (act == "hug") {
+				need(r.stage >= kFriend || r.desire >= 30, "You don't know each other well enough yet.");
+				e.chance = partner ? 100 : ClampI(35 + r.aff * 0.5f + r.trust * 0.2f + pm);
+			} else if (act == "hands" || act == "embrace") {
+				need(r.stage >= kSmitten || r.affair, Fill("That's for when {he} has feelings for you.", a));
+				e.chance = partner ? 100 : ClampI(40 + r.aff * 0.45f + r.desire * 0.2f + pm, 5, 98);
+			} else if (act == "carry") {
+				need(r.stage >= kPartner || r.affair, "Only with someone who's yours.");
+				e.chance = ClampI(55 + r.aff * 0.35f + pm + (t.pers == kProud ? -25 : 0) + (t.pers == kPlayful || t.pers == kRomantic ? 15 : 0), 5, 99);
+			} else if (act == "kiss") {
+				const int minS = Cfg("minStageKiss");
+				need(interested, Fill("{He} has no romantic interest in you.", a));
+				need(r.stage >= minS || r.desire >= 45, std::string("Only from “") + StageName(minS, IsFemale(a)) + "” on – or with more desire.");
+				e.chance = partner ? 97 : ClampI(8 + r.aff * 0.4f + r.desire * 0.5f + attr * 0.2f + pm);
+			} else if (act == "intimate") {
+				const int minS = Cfg("minStageSex");
+				need(interested, Fill("{He} has no romantic interest in you.", a));
+				need(r.stage >= minS || (r.desire >= 70 && attr >= 60), std::string("Only from “") + StageName(minS, IsFemale(a)) + "” on – or when desire runs high enough.");
+				e.chance = ClampI(r.desire * 0.6f + r.aff * 0.25f + t.libido * 0.25f - 22 + (partner ? 30 : 0) + pm, 3, 98);
+			} else if (act == "whisper") {
+				auto sp = FindSpecial(a);
+				need(sp && sp->invite, "Nothing to whisper about.");
+				need(interested, Fill("{He} has no romantic interest in you.", a));
+				need(r.stage >= kSmitten || r.affair || r.desire >= 45, Fill("{He} doesn't feel that close to you yet.", a));
+				need(!g_rdv.active, "You already have a date planned.");
+				need(Near(a, 300.0f), Fill("Get close enough to whisper in {his} ear.", a));
+				e.chance = ClampI(25 + r.desire * 0.5f + r.aff * 0.3f + pm, 5, 95);
+			} else if (act == "dance") {
+				need(InInn() || (P()->GetParentCell() && !P()->GetParentCell()->IsInteriorCell()), "Find a tavern - or an open sky.");
+				need(Near(a, 900.0f), Fill("{He} has to be here with you.", a));
+				need(r.stage >= kFriend || r.affair, "You should be friends at least.");
+				e.chance = ClampI(30 + r.aff * 0.45f + r.desire * 0.2f + pm + (t.pers == kShy ? -15 : 0) + (t.pers == kPlayful || t.pers == kRomantic ? 10 : 0), 5, 97);
+			} else if (act == "dinner") {
+				need(InInn(), "Only in an inn or a tavern.");
+				need(Near(a, 900.0f), Fill("{He} has to be here with you.", a));
+				need(r.stage >= kFriend || r.affair, "You should be friends at least.");
+				need(!g_rdv.active, "You already have a date planned.");
+				need(now - r.lastDinner > 0.5, "You only just ate together.");
+				e.chance = ClampI(35 + r.aff * 0.5f + r.trust * 0.2f + pm + (partner ? 25 : 0), 5, 99);
+			} else if (act == "date") {
+				need(interested, Fill("{He} has no romantic interest in you.", a));
+				need(r.stage >= kSmitten || r.affair, "Only once you have fallen for each other.");
+				need(!g_rdv.active, "You already have a date planned.");
+				need(now >= r.blockedUntil, Fill("{He} is still hurt that you stood {him} up.", a));
+				e.chance = ClampI(30 + r.aff * 0.5f + r.desire * 0.3f + pm);
+			} else if (act == "relationship") {
+				need(interested, Fill("{He} has no romantic interest in you.", a));
+				need(r.stage == kSmitten, "You need to be in love with each other.");
+				need(r.aff >= 55, "Affection isn't high enough yet (55 needed).");
+				const int maxP = Cfg("maxPartners");
+				need(maxP == 0 || PartnerCount() < maxP, "You already have the maximum number of partners you set.");
+				e.chance = ClampI(r.aff * 0.6f + r.trust * 0.3f + attr * 0.2f - 20 + pm);
+			} else if (act == "propose") {
+				need(r.stage == kPartner, "Only once you are in a committed relationship.");
+				need(r.aff >= 75 && r.trust >= 50, "Affection (75) and trust (50) aren't high enough yet.");
+				need(now - r.lastPropose > 3.0, "Give the question some time.");
+				e.chance = ClampI(r.aff * 0.7f + r.trust * 0.3f - 15 + pm);
+			} else if (act == "marry_private" || act == "marry_temple") {
+				need(r.stage == kEngaged, "Only after the engagement.");
+				e.chance = 100;
+			} else if (act == "apologize") {
+				need(r.jeal >= 10 || now - r.lastHurt < 2.0, Fill("There is nothing you need to apologize to {him} for.", a));
+				e.chance = ClampI(20 + r.trust * 0.6f + r.aff * 0.3f - r.jeal * 0.3f + pm);
+			} else if (act == "breakup") {
+				need(partner, "You aren't a couple.");
+				e.chance = 100;
+			} else if (act == "bed" || act == "sleep") {
+				need(r.stage >= Cfg("bedMinStage") || r.affair, "You aren't close enough for that yet.");
+				e.chance = 100;
+			} else if (act == "poly_talk") {
+				need(partner && Cfg("polyMode") == 1, "Only with partners, when “Depends on personality” is set.");
+				need(!AcceptsOthers(a, r), Fill("{He} is already fine with it.", a));
+				e.chance = t.pers == kDevoted ? 3 : ClampI(r.aff * 0.4f + r.trust * 0.4f - 25 + (t.pers == kPassionate || t.pers == kPlayful ? 15 : 0));
+			}
+			if (fzPenalty && e.chance > 0 && e.chance < 100) e.chance = std::max(2, e.chance - fzPenalty);
+			if ((act == "kiss" || act == "intimate" || act == "hug" || act == "bed") && e.chance > 0 && e.chance < 100) {
+				const int dt = DirtTier(P());
+				const int pen = dt >= 4 ? 25 : (dt == 3 ? 12 : 0) + (Bloody(P()) ? 8 : 0);
+				if (pen && t.libido < 85) { e.chance = std::max(2, e.chance - pen); }
+			}
+			// she is afraid of you: nothing tender is easy any more
+			if (r.fear > 5.0f && e.chance > 0 && e.chance < 100 && act != "apologize" && act != "breakup")
+				e.chance = std::max(2, e.chance - static_cast<int>(r.fear * 0.7f));
+			// drink (Fable): it loosens some up and turns others sour - depending on her
+			if (const int dl = DrunkLevel(a); dl > 0 && e.chance > 0 && e.chance < 100) {
+				const int n = DrunkNature(a);
+				const int lv = n == 4 ? std::min(3, dl + 1) : dl;   // she can't hold it: one level further gone
+				const bool tender = act == "kiss" || act == "hug" || act == "embrace" || act == "hands" || act == "flirt" || act == "compliment" || act == "carry" || act == "dance";
+				const bool bold = act == "intimate" || act == "bed";
+				const bool big = act == "propose" || act == "relationship" || act == "marry_private" || act == "marry_temple";
+				int mod = 0;
+				if (n == 0 || n == 4) mod = (tender ? 7 : bold ? 6 : big ? 8 : 3) * lv;
+				else if (n == 1) mod = (tender ? 9 : bold ? 14 : big ? 6 : 3) * lv;
+				else if (n == 2) mod = (act == "hug" || act == "embrace" || act == "talk" ? 8 : bold ? -6 : 2) * lv;
+				else mod = -8 * lv;
+				if (big && lv >= 3 && n != 3) mod += 25;   // sturzbetrunken: "Marry you? ...Sure! Why not!"
+				e.chance = std::clamp(e.chance + mod, 2, 98);
+			}
+			if (!e.reason.empty()) e.chance = -1;
+			return e;
+		}
+	}
+
+	int Chance(RE::Actor* a, const std::string& action) { return Evaluate(a, action).chance; }
+	std::string Unavailable(RE::Actor* a, const std::string& action) { return Evaluate(a, action).reason; }
+
+	// ================================================================== texts
+	namespace Txt
+	{
+		const std::vector<const char*> talk = {
+			"It's good to see you. How was your day?", "Tell me about your travels – I love listening to you.",
+			"Sometimes I wonder where the road will take you next.", "You have a way of making people laugh.",
+			"Stay a moment longer.", "I like talking with you." };
+		const std::vector<const char*> complimentOk = {
+			"Oh… thank you. That's lovely to hear.", "Now you're making me blush.", "That's the sweetest thing I've heard all day.",
+			"Stop it, or I'll turn red.", "You really know just what to say." };
+		const std::vector<const char*> complimentBad = { "Hm. Spare me the flattery.", "I bet you say that to everyone.", "Really? That sounded rehearsed." };
+		const std::vector<const char*> flirtOk = {
+			"Is that a flirt? …Don't stop.", "You're dangerous, you know that?", "When you look at me like that, I forget what I was going to say.",
+			"Maybe I could be persuaded…", "Bold. I like that." };
+		const std::vector<const char*> flirtBad = { "Better not.", "Not here. Not like this.", "Nice try.", "I think you've got the wrong idea." };
+		const std::vector<const char*> flirtNoInterest = { "You're sweet – but not the way you think.", "I like you… as a friend." };
+		const std::vector<const char*> hugOk = { "Come here.", "I needed that.", "Hold me a little longer." };
+		const std::vector<const char*> hugBad = { "Slowly, please.", "This is too fast for me." };
+		const std::vector<const char*> kissOk = { "Finally.", "I was wondering when you'd dare.", "Again…", "Mmm. You may do that more often." };
+		const std::vector<const char*> kissBad = { "Not… not now.", "I'm not ready yet.", "Hey! What are you doing?" };
+		const std::vector<const char*> sexOk = { "I thought you'd never ask.", "Come with me.", "I want you. Now.", "Then show me how much." };
+		const std::vector<const char*> sexBad = { "Not today.", "We're not there yet.", "I'm not in the mood right now." };
+		const std::vector<const char*> relOk = { "Yes. Yes! I hoped you would ask.", "The two of us… that feels right.", "I'm yours." };
+		const std::vector<const char*> relBad = { "I… need more time.", "Ask me again later.", "I'm not sure." };
+		const std::vector<const char*> proposeOk = { "Yes! By all the Divines – yes!", "I want to marry you. Nothing would make me happier.", "I've waited so long for you to ask." };
+		const std::vector<const char*> proposeBad = { "It's too soon for me.", "I love you… but not yet." };
+		const std::vector<const char*> apologyOk = { "…All right. But don't ever do that to me again.", "I forgive you. This time.", "Thank you for saying it." };
+		const std::vector<const char*> apologyBad = { "Words are cheap.", "Leave me alone. Please.", "I can't talk about this right now." };
+		const std::vector<const char*> giftLove = { "It's beautiful! How did you know?", "Exactly my taste. Thank you!", "You know me better than I thought." };
+		const std::vector<const char*> giftGood = { "For me? Thank you.", "How thoughtful of you.", "That truly makes me happy." };
+		const std::vector<const char*> giftMeh = { "Oh. Thanks… I suppose.", "What am I supposed to do with this?", "It's not really my thing." };
+		const std::vector<const char*> jealous = {
+			"{n} saw you. {His} look says more than a thousand words.", "{n} turns away – {he} is visibly hurt.",
+			"You feel {n}'s eyes on your back. {He} is jealous." };
+		const std::vector<const char*> missYou = { "There you are! I missed you.", "You're back at last.", "I thought of you every day." };
+	}
+
+	void Say(RE::Actor* a, const std::string& key)
+	{
+		static const std::map<std::string, std::vector<const char*>, std::less<>> pools = {
+			{ "npcgift", { "I was thinking of you. Here – this is for you.", "This reminded me of you.", "Just a little something. Because you're you." } },
+			{ "gift_keep", { "Fine… then I'll keep it.", "Oh. What a pity." } },
+			{ "meet_wait", { "I'll be waiting for you. Don't keep me waiting.", "I'm counting the hours.", "Come alone." } },
+			{ "meet_home", { "The door is open. Come quietly.", "I'll leave the door open for you." } },
+			{ "bed_after", { "Stay a little longer…", "I could lie here like this forever." } },
+			{ "morning", { "Good morning, you.", "Did you sleep well? I did.", "I love waking up next to you." } },
+			{ "noplace", { "It's too crowded here… another time.", "Not here. Too many eyes." } },
+			{ "nobed", { "There's no bed for us here.", "Where are we supposed to lie down?" } },
+			{ "kiss_short", { "Mmm. Come back soon.", "More of that later." } },
+			// a moment afterwards, then a goodbye - nobody just turns on their heel after a kiss
+			{ "after_tender", { "Mmm… I needed that.", "Stay a moment. Just like this.", "You always know when I need it." } },
+			{ "after_dance", { "You dance better than you let on.", "My heart's still racing.", "Again sometime? Promise?" } },
+			{ "after_sex", { "Mmm… don't go just yet.", "I'll be thinking about that all day.", "You'll be the death of me." } },
+			{ "farewell", { "I should get back to it. See you later?", "Don't be a stranger.", "Come find me later.", "Duty calls. Until later." } },
+		};
+		if (auto it = pools.find(key); it != pools.end()) Quote(a, Pick(it->second), key == "gift_keep" || key == "noplace" || key == "nobed" ? 2 : 1);
+	}
+
+	// someone only talks to you face to face, and you only see what happens in sight
+	bool InReach(RE::Actor* a, float maxDist)
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		if (!a || !p || a == p) return true;
+		if (!a->Is3DLoaded() || a->GetParentCell() != p->GetParentCell()) return false;
+		return a->GetPosition().GetDistance(p->GetPosition()) <= maxDist;
+	}
+
+	void Quote(RE::Actor* a, const std::string& generic, int kind)
+	{
+		if (!InReach(a, 300.0f)) { spdlog::info("quote held back, {} too far away: {}", Name(a), generic); return; }
+		if (a && !a->IsPlayerRef()) SendEvent("HB_Initiative", "look_at", 6.0f, a);   // whoever speaks to you looks at you
+		const std::string text = Persona(a, generic);
+		if (Cfg("voice")) Speak(a, text);
+		if (!Cfg("quotes")) return;
+		Toast(Name(a) + ": “" + Fill(text, a) + "”", kind);
+	}
+
+	// a narration line that contains spoken words in quotes: the words are heard, the whole line is shown
+	void Narrate(const std::string& generic, RE::Actor* a, int kind)
+	{
+		if (!InReach(a, 1000.0f)) { spdlog::info("narration held back, {} out of sight: {}", Name(a), generic); return; }
+		std::string raw = generic;
+		const auto b = raw.find('"');
+		const auto e = b == std::string::npos ? b : raw.find('"', b + 1);
+		if (e != std::string::npos) {
+			const std::string said = Persona(a, raw.substr(b + 1, e - b - 1));
+			raw = raw.substr(0, b + 1) + said + raw.substr(e);
+			if (Cfg("voice") && said.find('{') == std::string::npos) Speak(a, said);
+		}
+		Toast(Fill(raw, a), kind);
+	}
+
+	// ================================================================== voice
+	namespace
+	{
+		std::uint32_t Fnv1a(const std::string& t)
+		{
+			std::uint32_t h = 0x811C9DC5u;
+			for (unsigned char c : t) h = (h ^ c) * 0x01000193u;
+			return h;
+		}
+
+		// vanilla voice type -> one of Heartbound's voices (similar character); none = stays silent
+		const char* VoiceFolder(RE::Actor* a)
+		{
+			auto npc = a ? a->GetActorBase() : nullptr;
+			auto vt = npc ? npc->GetVoiceType() : nullptr;
+			if (!vt) return nullptr;
+			if (auto f = VoicePackByType(vt->GetFormID())) return f;   // an added voice pack names this voice type
+			switch (vt->GetFormID()) {
+			case 0x13ADC: case 0x13BC3: case 0x13AE5: return "femaleyoungeager";        // young eager, shrill, coward
+			case 0x13ADD: case 0x13ADE: case 0x13AE7: case 0x13AE3:                    // even toned, commoner, nord, commander
+			case 0x14432: case 0x1B080: return "femaleeventoned";                     // Delphine, Karliah
+			case 0x13AE0: case 0x13AE4: case 0x13AF1: case 0x13AF3:                    // sultry, condescending, elf haughty, dark elf
+			case 0x1BDB5: case 0x3B5A2: case 0x9F17B: case 0x3924E: return "femalesultry";   // Astrid, Vex, Maven, Mirabelle
+			default: break;
+			}
+			// a voice of their own from another mod (custom followers, NPC overhauls), or a man: an added voice pack for
+			// their sex and nature if there is one - Heartbound itself ships only women's voices, men stay silent without a pack
+			if (auto f = VoicePackFallback(npc->GetSex() == RE::SEX::kFemale, GetTraits(a).pers)) return f;
+			if (npc->GetSex() != RE::SEX::kFemale) return nullptr;
+			switch (GetTraits(a).pers) {
+			case kShy: case kInfatuated: case kPlayful: return "femaleyoungeager";
+			case kProud: case kRomantic: return "femalesultry";
+			default: return "femaleeventoned";
+			}
+		}
+	}
+
+	std::string StripTags(const std::string& s)
+	{
+			std::string o;
+			int depth = 0;
+			for (char c : s) {
+				if (c == '[') { depth++; continue; }
+				if (c == ']') { if (depth) depth--; continue; }
+				if (!depth) o += c;
+			}
+			std::string t;   // collapse double spaces left behind
+			for (char c : o) if (!(c == ' ' && (t.empty() || t.back() == ' '))) t += c;
+			while (!t.empty() && t.back() == ' ') t.pop_back();
+			return t;
+		}
+	namespace
+	{
+		// Data\SKSE\Plugins\Herzensband\persona_<voice>.txt: "generic line<TAB>her line" (several rows per line allowed)
+		const std::unordered_map<std::string, std::vector<std::string>>* PersonaTable(const char* folder)
+		{
+			static std::map<std::string, std::unordered_map<std::string, std::vector<std::string>>> cache;
+			if (auto it = cache.find(folder); it != cache.end()) return it->second.empty() ? nullptr : &it->second;
+			auto& m = cache[folder];
+			std::ifstream f(std::string("Data\\SKSE\\Plugins\\Herzensband\\persona_") + folder + ".txt", std::ios::binary);
+			std::string line;
+			while (std::getline(f, line)) {
+				if (!line.empty() && line.back() == '\r') line.pop_back();
+				const auto t = line.find('\t');
+				if (t == std::string::npos || line.empty() || line[0] == '#') continue;
+				m[line.substr(0, t)].push_back(StripTags(line.substr(t + 1)));
+			}
+			spdlog::info("persona {}: {} lines", folder, m.size());
+			return m.empty() ? nullptr : &m;
+		}
+	}
+
+	std::string Persona(RE::Actor* a, const std::string& text)
+	{
+		const char* folder = VoiceFolder(a);
+		(void)folder; return text;
+		auto tab = PersonaTable(folder);
+		if (!tab) return text;
+		auto it = tab->find(text);
+		if (it == tab->end() || it->second.empty()) return text;
+		return it->second[static_cast<size_t>(Rand01() * it->second.size()) % it->second.size()];
+	}
+
+	// lip sync for every Heartbound line, any character: the mouth follows the recording itself.
+	// per 50 ms: loudness opens the mouth (Aah/BigAah), bright sounds (many zero crossings) spread it (Eee/I),
+	// dark ones round it (Oh/OohQ), near-silence between syllables closes it (BMP) - like a speaking face, without .lip files
+	struct LipFrame { float open, bright; };
+	std::vector<LipFrame> LipTrack(const std::string& path)
+	{
+		std::vector<LipFrame> out;
+		std::ifstream f(path, std::ios::binary);
+		if (!f) return out;
+		char id[4]; std::uint32_t size = 0;
+		f.read(id, 4); f.read(reinterpret_cast<char*>(&size), 4); f.read(id, 4);
+		std::uint16_t fmt = 0, ch = 1, bits = 16; std::uint32_t rate = 22050;
+		std::vector<std::int16_t> pcm;
+		while (f.read(id, 4) && f.read(reinterpret_cast<char*>(&size), 4)) {
+			if (!std::memcmp(id, "fmt ", 4)) {
+				std::vector<char> b(size); f.read(b.data(), size);
+				std::memcpy(&fmt, b.data(), 2); std::memcpy(&ch, b.data() + 2, 2); std::memcpy(&rate, b.data() + 4, 4); std::memcpy(&bits, b.data() + 14, 2);
+			} else if (!std::memcmp(id, "data", 4)) {
+				if (fmt != 1 || bits != 16 || !ch) return out;
+				pcm.resize(size / 2); f.read(reinterpret_cast<char*>(pcm.data()), size);
+				break;
+			} else f.seekg(size + (size & 1), std::ios::cur);
+		}
+		const size_t step = static_cast<size_t>(rate / 20) * ch;   // 50 ms
+		if (pcm.empty() || !step) return out;
+		std::vector<std::pair<float, float>> raw;
+		for (size_t i = 0; i + step <= pcm.size(); i += step) {
+			double e = 0; int zc = 0;
+			for (size_t k = i; k < i + step; k += ch) {
+				const float s = pcm[k] / 32768.0f;
+				e += s * s;
+				if (k >= i + ch && ((pcm[k] < 0) != (pcm[k - ch] < 0))) ++zc;
+			}
+			const float rms = static_cast<float>(std::sqrt(e / (step / ch)));
+			raw.push_back({ rms, zc / static_cast<float>(step / ch) });
+		}
+		float peak = 0.0001f;
+		for (auto& [r, z] : raw) peak = std::max(peak, r);
+		for (auto& [r, z] : raw) out.push_back({ std::pow(std::clamp(r / peak, 0.0f, 1.0f), 0.6f), std::clamp(z * 6.0f, 0.0f, 1.0f) });
+		return out;
+	}
+
+	void LipSync(RE::FormID id, const std::string& path)
+	{
+		auto track = LipTrack(path);
+		if (track.empty()) return;
+		std::thread([id, track = std::move(track)] {
+			auto set = [id](float aah, float big, float eee, float ooh, float bmp) {
+				SKSE::GetTaskInterface()->AddTask([=] {
+					auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+					auto fd = a && a->Is3DLoaded() ? a->GetFaceGenAnimationData() : nullptr;
+					if (!fd) return;
+					RE::BSSpinLockGuard g(fd->lock);
+					auto& k = fd->phenomeKeyFrame;
+					k.SetValue(RE::BSFaceGenKeyframeMultiple::Aah, aah);
+					k.SetValue(RE::BSFaceGenKeyframeMultiple::BigAah, big);
+					k.SetValue(RE::BSFaceGenKeyframeMultiple::Eee, eee);
+					k.SetValue(RE::BSFaceGenKeyframeMultiple::OohQ, ooh);
+					k.SetValue(RE::BSFaceGenKeyframeMultiple::BMP, bmp);
+				});
+			};
+			float prev = 0.0f;
+			for (auto& fr : track) {
+				const float open = prev * 0.35f + fr.open * 0.65f;   // a little smoothing: lips don't snap
+				prev = open;
+				const float talk = open < 0.08f ? 0.0f : open;
+				set(talk * 0.55f, talk > 0.6f ? (talk - 0.6f) * 0.9f : 0.0f, talk * fr.bright * 0.45f, talk * (1.0f - fr.bright) * 0.35f, open < 0.08f ? 0.25f : 0.0f);
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			}
+			set(0, 0, 0, 0, 0);
+		}).detach();
+	}
+
+	void Speak(RE::Actor* a, const std::string& text)
+	{
+		const char* folder = VoiceFolder(a);
+		if (!folder) {
+			auto npc = a ? a->GetActorBase() : nullptr;
+			auto vt = npc ? npc->GetVoiceType() : nullptr;
+			spdlog::info("voice: no Heartbound voice for {} (voice type {:08X})", Name(a), vt ? vt->GetFormID() : 0);
+			return;
+		}
+		char name[16];
+		std::snprintf(name, sizeof(name), "%08x", Fnv1a(text));
+		const std::string rel = std::string("Sound\\Voice\\Heartbound\\") + folder + "\\" + name + ".wav";
+		if (!std::filesystem::exists("Data\\" + rel)) { spdlog::info("voice: no recording {}", rel); return; }   // text only
+		const RE::FormID id = a->GetFormID();
+		auto play = [id, rel] {
+			auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+			auto audio = RE::BSAudioManager::GetSingleton();
+			if (!actor || !audio || !actor->Is3DLoaded()) return;
+			RE::BSResource::ID rid;
+			rid.GenerateFromPath(rel.c_str());
+			RE::BSSoundHandle h;
+			audio->GetSoundHandleByFile(h, rid, 0x1A, 128);
+			if (!h.IsValid()) { spdlog::warn("voice: no handle for {}", rel); return; }
+			auto root = actor->Get3D();
+			RE::NiAVObject* head = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
+			h.SetPosition(actor->GetPosition());
+			if (head || root) h.SetObjectToFollow(head ? head : root);
+			h.SetVolume(1.0f);
+			const bool ok = h.Play();
+			spdlog::info("voice {} -> {}", rel, ok);
+			if (ok) LipSync(id, "Data\\" + rel);
+		};
+		if (auto t = SKSE::GetTaskInterface()) t->AddTask(play);
+		else play();
+	}
+
+	// ================================================================== actions
+	int Attempt(RE::Actor* a, const std::string& act)
+	{
+		if (!a) return -1;
+		// a dance or a carry needs room around you - in a corner or behind a counter they would go through the furniture
+		if (act == "dance" || act == "carry") {
+			const float room = UI::FreeRoom(a);
+			const float need = act == "dance" ? 120.0f : 90.0f;
+			if (room < need) {
+				spdlog::info("attempt {} {}: not enough room ({:.0f} < {:.0f})", Name(a), act, room, need);
+				Quote(a, act == "dance" ? "I don't think there's enough room to dance here. Let's find a better spot."
+				                        : "Here? There's no room - you'd knock everything over. Somewhere with more space.", 2);
+				Face(a, "puzzled", 3);
+				return 0;
+			}
+		}
+		std::scoped_lock l(g_lock);
+		Rel& r = GetRel(a);
+		const double now = Now();
+		const auto t = GetTraits(a);
+		r.lastSeen = now;
+		BondCare(a, r, 0.5f);   // attention counts
+
+		// initiated by the NPC (already agreed to): only effects
+		if (act.starts_with("i_")) {
+			const auto what = act.substr(2);
+			r.lastInit = now;
+			if (what == "hug") { Gain(r.aff, 2); Gain(r.trust, 1); r.hugs++; r.lastHug = now; }
+			else if (what == "kiss") { Gain(r.aff, 2); Gain(r.desire, 4); r.kisses++; r.lastKiss = now; }
+			else if (what == "sex") { r.lastIntimate = now; }
+			else if (what == "gift") { r.lastNpcGift = now; Gain(r.aff, 1); }
+			else if (what == "reunion") {
+				Gain(r.aff, 4); Gain(r.desire, 6); r.reunionPending = false; r.hugs++;
+				BondReunion(a, r, "a", r.awayDays);
+				// a lady with her own chambers wants you there tonight - she missed you
+				const auto* sp = FindSpecial(a);
+				if (sp && sp->invite && InterestAllowed(a) && !g_rdv.active && g_rdv.actor == 0) {
+					Quote(a, "Come to my chambers tonight. I want you all to myself - I've waited long enough.", 1);
+					ArrangeMeeting(a, false, kRdvHome);
+				}
+			}
+			UpdateStage(a, r);
+			return 1;
+		}
+
+		if (act.starts_with("life_")) {
+			const int lr = LifeAttempt(a, r, act.substr(5));
+			UpdateStage(a, r);
+			return lr;
+		}
+		const auto ev = Evaluate(a, act);
+		if (ev.chance < 0) {
+			if (!ev.reason.empty()) Toast(ev.reason, 0);
+			return -1;
+		}
+		const bool ok = Rand01() * 100.0f < static_cast<float>(ev.chance);
+		int res = ok ? 1 : 0;
+
+		if (act == "talk") {
+			const bool repeat = now - r.lastTalk < 0.12;
+			Gain(r.aff, repeat ? 0.5f : std::max(0.8f, 4.0f * (1.0f - r.aff / 140.0f)));
+			Gain(r.trust, repeat ? 0.2f : 1.5f);
+			r.lastTalk = now;
+			Quote(a, Pick(Txt::talk));
+			Face(a, "smile", 4);
+			if (!r.likesKnown && r.aff >= 35 && Rand01() < 0.35f) {
+				r.likesKnown = true;
+				Toast(Fill(std::string("While you talk, {n} lets slip what {he} likes: ") + CatName(t.likes) + ".", a), 0);
+			}
+		} else if (act == "compliment") {
+			r.lastCompliment = now;
+			if (ok) { Gain(r.aff, 3); AddSpark(a, r, 0.6f); if (InterestAllowed(a) && !r.friendzoned) Gain(r.desire, 2); Quote(a, Pick(Txt::complimentOk), 1); Face(a, "blush", 5); }
+			else { Add(r.aff, -1); Quote(a, Pick(Txt::complimentBad), 2); Face(a, "puzzled", 3); }
+		} else if (act == "flirt") {
+			r.lastFlirt = now;
+			if (ok) { Gain(r.desire, 7); Gain(r.aff, 2); Quote(a, Pick(Txt::flirtOk), 1); Face(a, "blush", 5); }
+			else {
+				Add(r.aff, -2); Add(r.desire, -1); r.lastRejected = now; r.flirtFails++;
+				const float attr = Attraction(a);
+				const float fz = r.friendzoned ? 0.0f : (attr < 45.0f ? 0.25f : 0.08f) * static_cast<float>(r.flirtFails) * (r.aff >= 30 ? 1.0f : 0.4f);
+				if (Rand01() < fz) {
+					r.friendzoned = true; r.desire = std::min(r.desire, 5.0f);
+					static const std::vector<const char*> fzLines = { "You're a dear friend. Let's keep it that way, alright?", "I like you - truly. Just... not like that.",
+						"Don't ruin what we have. You're the best friend I've got." };
+					Quote(a, Pick(fzLines), 2);
+					Toast(Fill("{n} sees you as a friend. Changing that will take time - if it is possible at all.", a), 2);
+					Face(a, "puzzled", 4);
+				} else {
+					Quote(a, Pick(Txt::flirtBad), 2); Face(a, "annoyed", 3);
+				}
+			}
+		} else if (act == "hug") {
+			if (ok) { Gain(r.aff, 2); Gain(r.trust, 2); r.hugs++; r.lastHug = now; Quote(a, Pick(Txt::hugOk), 1); }
+			else { Add(r.aff, -1); Quote(a, Pick(Txt::hugBad), 2); Face(a, "puzzled", 3); }
+		} else if (act == "hands" || act == "embrace" || act == "carry") {
+			if (ok) {
+				Gain(r.aff, act == "hands" ? 2.0f : 3.0f); Gain(r.trust, 2); AddSpark(a, r, 1.0f); r.hugs++; r.lastHug = now;
+				static const std::vector<const char*> hl = { "Your hand is warm.", "Don't let go.", "...I like this. Just this." };
+				static const std::vector<const char*> el = { "Stay like this a little longer.", "I feel safe with you.", "Mmh. Right where I belong." };
+				static const std::vector<const char*> cl = { "Hey! Put me down! ...No, actually, don't.", "My hero. Now don't drop me.", "Ha! Where are you taking me?" };
+				Quote(a, Pick(act == "hands" ? hl : act == "embrace" ? el : cl), 1);
+			} else {
+				Add(r.aff, -1);
+				Quote(a, act == "carry" ? (t.pers == kProud ? "Don't you dare. I can walk on my own." : "Not now. People are watching.") : "Not now...", 2);
+				Face(a, "puzzled", 3);
+			}
+		} else if (act == "kiss") {
+			if (ok) { Gain(r.aff, 3); Gain(r.desire, 6); r.kisses++; r.lastKiss = now; Quote(a, Pick(Txt::kissOk), 1); }
+			else { Add(r.aff, -3); Add(r.trust, -2); Quote(a, Pick(Txt::kissBad), 2); Face(a, "angry", 3); r.lastRejected = now; }
+		} else if (act == "intimate") {
+			if (ok) { Quote(a, Pick(Txt::sexOk), 1); r.lastIntimate = now; }
+			else { Add(r.aff, -2); Add(r.desire, -3); Quote(a, Pick(Txt::sexBad), 2); Face(a, "annoyed", 3); r.lastRejected = now; }
+		} else if (act == "relationship") {
+			if (ok) {
+				r.stage = kPartner; r.affair = false; Gain(r.aff, 8); Gain(r.trust, 10);
+				Quote(a, Pick(Txt::relOk), 1);
+				Toast(Fill("♥ {n} is now your partner.", a), 4);
+			} else { Add(r.aff, -3); Quote(a, Pick(Txt::relBad), 2); }
+		} else if (act == "propose") {
+			r.lastPropose = now;
+			if (ok) { r.stage = kEngaged; Gain(r.aff, 10); Gain(r.trust, 10); Quote(a, Pick(Txt::proposeOk), 1); Toast(Fill("♥ You are now engaged to {n}.", a), 4); }
+			else { Add(r.aff, -4); Quote(a, Pick(Txt::proposeBad), 2); }
+		} else if (act == "marry_private") {
+			r.stage = kMarried; Gain(r.aff, 10); Gain(r.trust, 10);
+			Toast(Fill("♥ In a quiet ceremony, you exchanged vows. {n} is now your " + std::string(IsFemale(a) ? "wife." : "husband."), a), 4);
+		} else if (act == "marry_temple") {
+			r.templeMarriage = true;
+			Toast(Fill("Speak to {n} while wearing an Amulet of Mara – then you can marry at the Temple of Mara in Riften. "
+				"(Only works if {his} voice type supports the wedding. Otherwise: a private ceremony.)", a), 0);
+		} else if (act == "apologize") {
+			if (ok) { Add(r.jeal, -30); Gain(r.trust, 3); r.confrontPending = false; Quote(a, Pick(Txt::apologyOk), 1); Face(a, "sad", 3); }
+			else { Add(r.trust, -2); Quote(a, Pick(Txt::apologyBad), 2); Face(a, "sad", 4); }
+		} else if (act == "breakup") {
+			r.stage = kFriend; Add(r.aff, -25); Add(r.trust, -30);
+			Toast(Fill("You broke up with {n}.", a), 2);
+			Heartbreak(a, r, true);
+			UpdateStage(a, r, false);
+		} else if (act == "poly_talk") {
+			if (ok) { r.polyOverride = 1; Gain(r.trust, 4); Quote(a, "If you don't love me any less… then I can live with it.", 1); }
+			else { Add(r.trust, -4); Add(r.jeal, 10); Quote(a, "Share you? Never.", 3); Face(a, "angry", 4); }
+		} else if (act == "whisper") {
+			if (ok) {
+				auto sp = FindSpecial(a);
+				Quote(a, sp && sp->invite ? sp->invite : "Tonight. Come to me.", 1);
+				Face(a, "blush", 6);
+				ArrangeMeeting(a, r.stage < kPartner, kRdvHome);
+			} else {
+				Quote(a, "Not here. Not now. People are watching.", 2);
+				Face(a, "annoyed", 3);
+			}
+		} else if (act == "dance") {
+			if (ok) { Gain(r.aff, 4); AddSpark(a, r, 2.0f); if (InterestAllowed(a) && !r.friendzoned) Gain(r.desire, 3); Quote(a, "I thought you'd never ask.", 1); Face(a, "happy", 6); }
+			else { Quote(a, GetTraits(a).pers == kShy ? "Dance? Here? With everyone watching? No, no..." : "My feet hurt. Another time.", 2); }
+		} else if (act == "dinner") {
+			if (ok) { r.lastDinner = now; Quote(a, "A meal together? I'd love that.", 1); Face(a, "happy", 4); }
+			else { Quote(a, "I'm not hungry. Maybe another time.", 2); }
+		} else if (act == "date") {
+			if (ok) { ArrangeMeeting(a, r.stage < kPartner); }
+			else { Quote(a, "Not today… maybe another time.", 2); r.lastRejected = now; }
+		}
+		UpdateStage(a, r);
+		spdlog::info("attempt {} {} chance {} -> {} (aff {:.0f} des {:.0f} trust {:.0f} stage {})", Name(a), act, ev.chance, res, r.aff, r.desire, r.trust, r.stage);
+		return res;
+	}
+
+	void SceneEnded(RE::Actor* a, const std::string& kind)
+	{
+		if (!a) return;
+		std::scoped_lock l(g_lock);
+		Rel& r = GetRel(a);
+		const double now = Now();
+		if (kind == "sex") {
+			r.intimate++; r.lastIntimate = now;
+			Gain(r.aff, r.stage >= kPartner ? 4 : 6); Gain(r.trust, 3);
+			r.desire = std::min(r.desire, 25.0f + GetTraits(a).libido * 0.15f);
+			if (r.stage < kSmitten && InterestAllowed(a)) r.affair = true;
+			Face(a, "love", 6);
+		} else if (kind == "cuddle") {
+			Gain(r.aff, 3); Gain(r.trust, 3); Gain(r.desire, 2); BondCare(a, r, 2);
+		} else if (kind == "night") {
+			r.nights++; Gain(r.aff, 4); Gain(r.trust, 3); BondCare(a, r, 5);
+			if (r.stage >= kPartner) BondRested();
+		} else if (kind == "meeting") {
+			r.meetings++; Gain(r.aff, 5); Gain(r.trust, 4);
+		} else if (kind == "dinner") {
+			r.meetings++; Gain(r.aff, 6); Gain(r.trust, 4); BondCare(a, r, 6);
+			if (InterestAllowed(a) && !r.friendzoned) Gain(r.desire, 4);
+			AddSpark(a, r, 2.0f);
+			static const std::vector<const char*> lines = { "That was lovely. We should do this more often.", "I haven't laughed like that in a long time.",
+				"Good food, good company... I could get used to this.", "You know, I didn't expect you to be such good company." };
+			Quote(a, Pick(lines), 1);
+			Face(a, "happy", 6);
+		}
+		UpdateStage(a, r);
+	}
+
+	// level 0 flirt, 1 kiss/hug, 2 intimacy. Returns the number of jealous witnesses.
+	int ReportIntimacy(RE::Actor* partner, int level)
+	{
+		if (!Cfg("jealousy") || !partner) return 0;
+		std::scoped_lock l(g_lock);
+		auto player = P();
+		int count = 0;
+		std::unordered_set<RE::FormID> told;   // partners who saw it (Legende hears about them as 'seen')
+		const float strength = Cfg("jealStrength") == 0 ? 0.55f : (Cfg("jealStrength") == 2 ? 1.6f : 1.0f);
+		for (auto a : AI::NearbyActors(2600.0f)) {
+			if (a == partner) continue;
+			Rel* r = FindRel(a->GetFormID());
+			if (!r || r->stage < kSmitten) continue;
+			if (r->secret) {
+				bool los2 = false;
+				if (a->GetPosition().GetDistance(player->GetPosition()) > 900.0f && !a->HasLineOfSight(player, los2)) continue;
+				const float hurt = (level == 0 ? 6.0f : level == 1 ? 14.0f : 26.0f) * strength;
+				Add(r->jeal, hurt);
+				Add(r->desire, hurt * 0.2f);   // it only makes it worse
+				r->lastHurt = Now();
+				static const std::vector<const char*> pool = {
+					"{n} turns away abruptly. Something seems to hurt {him}.", "{n} suddenly finds something very interesting to look at elsewhere.",
+					"For a moment, {n} looks at you as if {he} had lost something." };
+				Narrate(Pick(pool), a, 2);
+				Face(a, "sad", 6);
+				++count;
+				continue;
+			}
+			bool los = false;
+			const bool sees = a->GetPosition().GetDistance(player->GetPosition()) < 700.0f || a->HasLineOfSight(player, los);
+			if (!sees) continue;
+			Rel* pr = FindRel(partner->GetFormID());
+			const bool tolerant = AcceptsOthers(a, *r);
+			if (tolerant && (level < 2 || (pr && pr->stage >= kPartner))) continue;
+			float amount = (level == 0 ? 7.0f : level == 1 ? 16.0f : 32.0f) * strength;
+			if (tolerant) amount *= 0.35f;
+			if (r->stage >= kPartner) amount *= 1.3f;
+			const auto t = GetTraits(a);
+			if (t.pers == kDevoted) amount *= 1.4f;
+			if (t.pers == kPassionate) amount *= 1.15f;
+			Add(r->jeal, amount);
+			Add(r->aff, -amount * 0.35f);
+			Add(r->trust, -amount * 0.3f);
+			r->lastHurt = Now();
+			if (r->jeal >= 55) r->confrontPending = true;
+			Toast(Fill(Pick(Txt::jealous), a), 3);
+			Face(a, r->jeal >= 50 ? "angry" : "sad", 6);
+			++count;
+			if (r->stage >= kPartner && !tolerant && level >= 1) { LegendeInfidelity(a, partner, true); told.insert(a->GetFormID()); }
+			UpdateStage(a, *r);
+		}
+		// unseen: intimacy with someone else while you have a partner who does not share you
+		if (level >= 2) {
+			for (auto& [id, r] : g_rels) {
+				if (id == partner->GetFormID() || r.stage < kPartner || told.contains(id)) continue;
+				auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+				if (!a || a->IsDead() || AcceptsOthers(a, r)) continue;   // she shares you: no betrayal
+				LegendeInfidelity(a, partner, false);
+			}
+		}
+		return count;
+	}
+
+	// another mod (Legende) saw her partner betray her - SexLab scenes, or anything Heartbound does not watch itself
+	void AddJealousy(RE::Actor* a, float amount)
+	{
+		if (!a || !Cfg("jealousy") || amount <= 0.0f) return;
+		std::scoped_lock l(g_lock);
+		Rel* r = FindRel(a->GetFormID());
+		if (!r || r->stage < kSmitten) return;
+		amount = std::min(amount, 60.0f);
+		Add(r->jeal, amount);
+		Add(r->aff, -amount * 0.35f);
+		Add(r->trust, -amount * 0.3f);
+		r->lastHurt = Now();
+		if (r->jeal >= 55) r->confrontPending = true;
+		spdlog::info("jealousy from outside: {} +{:.0f} -> {:.0f}", Name(a), amount, r->jeal);
+		Toast(Fill(Pick(Txt::jealous), a), 3);
+		Face(a, r->jeal >= 50 ? "angry" : "sad", 6);
+		UpdateStage(a, *r);
+	}
+
+	// ================================================================== gifts
+	static int GiftCategory(RE::TESForm* f)
+	{
+		if (!f) return kCatOther;
+		if (HasKw(f, "VendorItemJewelry") || HasKw(f, "VendorItemGem") || HasKw(f, "ArmorJewelry")) return kCatJewelry;
+		if (HasKw(f, "VendorItemIngredient")) return kCatFlowers;
+		if (HasKw(f, "VendorItemFood") || HasKw(f, "VendorItemFoodRaw")) return kCatFood;
+		if (HasKw(f, "VendorItemBook") || HasKw(f, "VendorItemSpellTome") || HasKw(f, "VendorItemRecipe") || f->Is(RE::FormType::Book)) return kCatBooks;
+		if (HasKw(f, "VendorItemClothing")) return kCatClothes;
+		if (HasKw(f, "VendorItemWeapon") || HasKw(f, "VendorItemArmor") || f->IsWeapon()) return kCatWeapons;
+		if (HasKw(f, "VendorItemPotion")) return kCatPotions;
+		return kCatOther;
+	}
+
+	// ---- drink: Heartbound's own. Who buys whom a drink, what the alcohol does, the animations (OAR, keyworded ability).
+	namespace
+	{
+		std::unordered_map<RE::FormID, RE::FormID> pendingDrink;   // she got a drink as a gift: she drinks it when the gift menu closes
+	}
+
+	// ---- Stress and Fear (if installed): love lowers your stress, heartache raises it. Its global Stress_Total
+	// (Stress and Fear.esp 0x801, 0..100) is the whole interface; Stress_Enabled 0x8A5 switches it off.
+	float StressLevel()
+	{
+		auto dh = RE::TESDataHandler::GetSingleton();
+		auto g = dh ? dh->LookupForm<RE::TESGlobal>(0x801, "Stress and Fear.esp") : nullptr;
+		return g ? g->value : -1.0f;
+	}
+
+	void StressAdd(float delta, const char* why)
+	{
+		auto dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) return;
+		auto total = dh->LookupForm<RE::TESGlobal>(0x801, "Stress and Fear.esp");
+		auto on = dh->LookupForm<RE::TESGlobal>(0x8A5, "Stress and Fear.esp");
+		if (!total || (on && on->value <= 0.0f)) return;
+		const float before = total->value;
+		total->value = std::clamp(before + delta, 0.0f, 100.0f);
+		spdlog::info("stress {:.0f} -> {:.0f} ({})", before, total->value, why);
+		if (std::abs(total->value - before) >= 4.0f)
+			Toast(std::string(delta < 0 ? "Your stress eases: " : "Your stress rises: ") + why, delta < 0 ? 1 : 0);
+	}
+
+	// how drunk someone is: the ability Heartbound gave them (Herzensband.esp 0x957..0x959) - it is also the saved state
+	// the spray: our spell, but its model and sound are Animated Inebriation's own loose files (installed separately, its plugin off).
+	// Only if both are really on disk - otherwise none, and throwing up goes on without it.
+	RE::SpellItem* VomitSprayFor(RE::Actor* a)
+	{
+		static int have = -1;
+		if (have < 0) {
+			wchar_t exe[MAX_PATH]{};
+			GetModuleFileNameW(nullptr, exe, MAX_PATH);
+			const auto data = std::filesystem::path(exe).parent_path() / "Data";
+			std::error_code ec;
+			have = std::filesystem::exists(data / "meshes" / "Magic01" / "Vomitsprayprojectile01.nif", ec) &&
+			       std::filesystem::exists(data / "Sound" / "fx" / "Animated Inebriation.esp" / "npc" / "human" / "vomit" / "female choke-vomit.wav", ec) ? 1 : 0;
+			spdlog::info("vomit spray: Animated Inebriation's model and sound {}", have ? "found" : "missing - no spray");
+		}
+		if (!have || !a) return nullptr;
+		const bool female = a->GetActorBase() && a->GetActorBase()->GetSex() == RE::SEX::kFemale;
+		auto dh = RE::TESDataHandler::GetSingleton();
+		return dh ? dh->LookupForm<RE::SpellItem>(female ? 0x968 : 0x969, "Herzensband.esp") : nullptr;
+	}
+
+	namespace
+	{
+		RE::SpellItem* DrunkSpell(int lvl)
+		{
+			static RE::SpellItem* sp[3] = { nullptr, nullptr, nullptr };
+			static bool looked = false;
+			if (!looked) {
+				looked = true;
+				if (auto dh = RE::TESDataHandler::GetSingleton())
+					for (int i = 0; i < 3; ++i) sp[i] = dh->LookupForm<RE::SpellItem>(0x957 + i, "Herzensband.esp");
+			}
+			return lvl >= 1 && lvl <= 3 ? sp[lvl - 1] : nullptr;
+		}
+		struct Tipsy { float drinks = 0; double last = 0; double since = 0; };
+		std::unordered_map<RE::FormID, Tipsy> g_drunk;
+		std::mutex g_drunkLock;
+
+		// how much someone can take: Nords and Orcs more, the ones who can't hold their drink much less
+		float Tolerance(RE::Actor* a)
+		{
+			if (a->IsPlayerRef()) return 1.0f;
+			if (DrunkNature(a) == 4) return 0.6f;
+			if (auto r = a->GetRace()) {
+				const auto id = r->GetFormID();
+				if (id == 0x13746 || id == 0x88794 || id == 0x13747 || id == 0xA82B9) return 1.35f;   // Nord, Orc (+ vampire)
+			}
+			return 1.0f;
+		}
+
+		// one drink is nothing: tipsy after ~2, drunk after ~4, blind drunk after ~6 (Fable's stages)
+		int LevelFor(RE::Actor* a, float drinks)
+		{
+			const float t = Tolerance(a);
+			return drinks >= 6 * t ? 3 : drinks >= 4 * t ? 2 : drinks >= 2 * t ? 1 : 0;
+		}
+
+		RE::SpellItem* VomitSpell()
+		{
+			static RE::SpellItem* sp = nullptr;
+			static bool looked = false;
+			if (!looked) { looked = true; if (auto dh = RE::TESDataHandler::GetSingleton()) sp = dh->LookupForm<RE::SpellItem>(0x95C, "Herzensband.esp"); }
+			return sp;
+		}
+
+		// how many of the spray's flame projectiles are around her right now
+		int SprayCount(RE::Actor* x, RE::SpellItem* sp)
+		{
+			RE::BGSProjectile* base = nullptr;
+			if (sp && !sp->effects.empty() && sp->effects[0]->baseEffect) base = sp->effects[0]->baseEffect->data.projectileBase;
+			int n = 0;
+			if (auto tes = RE::TES::GetSingleton(); tes && base)
+				tes->ForEachReferenceInRange(x, 600.0f, [&](RE::TESObjectREFR* r) {
+					if (r && r->GetBaseObject() == base) ++n;
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			return n;
+		}
+
+		// cast the spray and check it really came: the instant caster (what a Papyrus Cast uses) works for NPCs, for the player
+		// it gives no projectile; if a source gives nothing, the next is tried. Logged, so the test sees which one worked.
+		void SprayFrom(RE::Actor* x, RE::SpellItem* sp, int attempt)
+		{
+			static const RE::MagicSystem::CastingSource src[] = { RE::MagicSystem::CastingSource::kInstant,
+				RE::MagicSystem::CastingSource::kOther, RE::MagicSystem::CastingSource::kRightHand, RE::MagicSystem::CastingSource::kLeftHand };
+			if (auto caster = x->GetMagicCaster(src[attempt]))
+				caster->CastSpellImmediate(sp, false, nullptr, 1.0f, false, 0.0f, x);
+			const RE::FormID id = x->GetFormID();
+			std::thread([id, sp, attempt] {
+				std::this_thread::sleep_for(std::chrono::milliseconds(300));
+				SKSE::GetTaskInterface()->AddTask([id, sp, attempt] {
+					auto y = RE::TESForm::LookupByID<RE::Actor>(id);
+					if (!y) return;
+					const int n = SprayCount(y, sp);
+					spdlog::info("vomit spray: {} source {} -> {} projectiles", Name(y), attempt, n);
+					if (n == 0 && attempt < 3) SprayFrom(y, sp, attempt + 1);
+					else if (y->IsPlayerRef()) SendEvent("HB_Initiative", "vomit_hold", 0, y);
+				});
+			}).detach();
+		}
+
+		// too much: throwing up (Animated Inebriation's clip via OAR while the short ability is on)
+		void Vomit(RE::Actor* a)
+		{
+			auto sp = VomitSpell();
+			if (!a || !sp || a->HasSpell(sp) || a->IsInCombat()) return;
+			if (a->AsActorState() && a->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) return;
+			a->AddSpell(sp);
+			spdlog::info("drink: {} throws up", Name(a));
+			SendEvent("HB_Initiative", "vomit_start", 7.0f, a);   // like Animated Inebriation: back to the base idle (OAR swaps it), held in place
+			// the spray 2 s later, cast here (a Papyrus wait can take 9 s while the player's scripts are busy - 17.12.). Like the
+			// the player's spray comes from the "other" caster, which works with the controls off as well.
+			{
+				const RE::FormID sid = a->GetFormID();
+				const bool you = a->IsPlayerRef();
+				std::thread([sid, you] {
+					// the player: soon, while the pose still stands - the controls must stay free until the spray is out
+					std::this_thread::sleep_for(std::chrono::milliseconds(you ? 600 : 2000));
+					SKSE::GetTaskInterface()->AddTask([sid] {
+						auto x = RE::TESForm::LookupByID<RE::Actor>(sid);
+						auto vs = VomitSpell();
+						if (!x || !vs || !x->HasSpell(vs)) return;   // over already
+						if (auto sp = VomitSprayFor(x)) {
+							SprayFrom(x, sp, x->IsPlayerRef() ? 1 : 0);   // the player: the instant caster gives no projectile (measured 17.12.)
+						}
+					});
+				}).detach();
+			}
+			if (a->IsPlayerRef()) Toast("Your stomach turns...", 2);
+			else Quote(a, std::rand() % 2 ? "Oh no... ugh..." : "I think... I need some air...", 2);
+			const RE::FormID id = a->GetFormID();
+			std::thread([id] {
+				std::this_thread::sleep_for(std::chrono::seconds(7));
+				SKSE::GetTaskInterface()->AddTask([id] {
+					if (auto x = RE::TESForm::LookupByID<RE::Actor>(id)) {
+						if (auto s = VomitSpell()) x->RemoveSpell(s);
+						SendEvent("HB_Initiative", "vomit_end", 0, x);
+					}
+				});
+			}).detach();
+		}
+
+		void ApplyLevel(RE::Actor* a, int lvl)
+		{
+			for (int i = 1; i <= 3; ++i) {
+				auto sp = DrunkSpell(i);
+				if (!sp) continue;
+				const bool has = a->HasSpell(sp);
+				if (i == lvl && !has) a->AddSpell(sp);
+				else if (i != lvl && has) a->RemoveSpell(sp);
+			}
+		}
+
+		void DrunkReaction(RE::Actor* a, int lvl)
+		{
+			if (a->IsPlayerRef()) {
+				static const char* t[] = { "", "You feel tipsy. Everyone looks a little better.", "You're drunk. The room sways.", "You can barely stand." };
+				Toast(t[lvl], 1);
+				return;
+			}
+			if (lvl < 2) return;
+			static const char* lines[5][2] = {
+				{ "Ha! Another round, I say! On... on someone!", "I love this song! Is there a song? There should be a song!" },
+				{ "Has anyone ever told you... you have lovely eyes?", "Come closer... I don't bite. Much." },
+				{ "I had dreams once, you know. Big ones...", "Nobody ever... nobody ever really sees me..." },
+				{ "What are you looking at?", "Say that again. Go on. I dare you." },
+				{ "Oh... oh, the floor is moving...", "I'm fine. I'm fine! ...Where's my chair?" } };
+			Quote(a, lines[std::clamp(DrunkNature(a), 0, 4)][lvl - 2], 2);
+		}
+	}
+
+	int DrunkLevel(RE::Actor* a)
+	{
+		if (!a) return 0;
+		for (int i = 3; i >= 1; --i)
+			if (auto sp = DrunkSpell(i); sp && a->HasSpell(sp)) return i;
+		return 0;
+	}
+
+	int DrinkStrength(RE::TESForm* f)
+	{
+		std::string n = f ? f->GetName() : "";
+		std::ranges::transform(n, n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		for (const char* k : { "brandy", "sujamma", "flin", "shein", "cyrodilic", "firebrand", "emberbrand", "rum", "whiskey", "matze", "mazte" })
+			if (n.find(k) != std::string::npos) return 2;   // spirits hit harder
+		return 1;
+	}
+
+	// someone drinks: in the inn, from your pack, a round you bought
+	void Drink(RE::Actor* a, RE::TESForm* drink)
+	{
+		if (!a || a->IsDead() || !DrunkSpell(1)) return;
+		if (!Cfg("drunk")) {   // switched off: whoever is still drunk sobers up, nobody gets drunk again
+			if (DrunkLevel(a) > 0) ApplyLevel(a, 0);
+			return;
+		}
+		const int before = DrunkLevel(a);
+		int after = 0;
+		bool vomit = false;
+		{
+			std::scoped_lock l(g_drunkLock);
+			auto [it, fresh] = g_drunk.try_emplace(a->GetFormID());
+			if (fresh) it->second.last = it->second.since = Now();
+			if (fresh) it->second.drinks = before * 2.0f * Tolerance(a);
+			it->second.drinks = std::min(9.0f * Tolerance(a), it->second.drinks + static_cast<float>(DrinkStrength(drink)));
+			after = LevelFor(a, it->second.drinks);
+			if (it->second.drinks >= 7.5f * Tolerance(a)) vomit = true;   // far past blind drunk
+		}
+		ApplyLevel(a, after);
+		spdlog::info("drink: {} drinks {} -> level {} (was {})", Name(a), drink ? drink->GetName() : "?", after, before);
+		if (after > before) DrunkReaction(a, after);
+		if (vomit) {
+			const RE::FormID id = a->GetFormID();
+			std::thread([id] { std::this_thread::sleep_for(std::chrono::seconds(4)); SKSE::GetTaskInterface()->AddTask([id] { Vomit(RE::TESForm::LookupByID<RE::Actor>(id)); }); }).detach();
+		}
+	}
+
+	// it wears off: you ~1 drink an hour, others ~1 level every 1.5 hours; a fight or death sobers at once
+	void DrinkTick()
+	{
+		const double now = Now();
+		std::vector<std::pair<RE::FormID, int>> apply;
+		std::vector<RE::FormID> vomiters;
+		{
+			std::scoped_lock l(g_drunkLock);
+			// drunk from an earlier session (the ability is saved): pick them up again
+			std::vector<RE::Actor*> around = AI::NearbyActors(4000.0f);
+			around.push_back(P());
+			for (auto x : around)
+				if (x && !g_drunk.contains(x->GetFormID()))
+					if (const int lv = DrunkLevel(x); lv > 0) g_drunk[x->GetFormID()] = { lv * 2.0f * Tolerance(x), now, now };
+			for (auto it = g_drunk.begin(); it != g_drunk.end();) {
+				auto a = RE::TESForm::LookupByID<RE::Actor>(it->first);
+				if (!a) { it = g_drunk.erase(it); continue; }
+				const double hours = std::max(0.0, (now - it->second.last) * 24.0);   // an older save loaded: time never runs backwards here
+				it->second.last = now;
+				it->second.drinks -= static_cast<float>(hours);   // about a drink an hour
+				if (a->IsDead() || (!a->IsPlayerRef() && a->IsInCombat())) it->second.drinks = 0;
+				if (now - it->second.since > 0.5 || now < it->second.since) it->second.drinks = 0;   // hard stop: 12 game hours, whatever happened
+				const int lv = it->second.drinks > 0 ? LevelFor(a, it->second.drinks) : 0;
+				if (lv == 3 && std::rand() % 40 == 0) vomiters.push_back(it->first);   // now and then, blind drunk
+				apply.emplace_back(it->first, lv);
+				if (it->second.drinks <= 0) it = g_drunk.erase(it); else ++it;
+			}
+		}
+		for (auto [id, lv] : apply)
+			if (auto a = RE::TESForm::LookupByID<RE::Actor>(id); a && DrunkLevel(a) != lv) {
+				ApplyLevel(a, lv);
+				if (a->IsPlayerRef() && lv == 0) Toast("You're sober again.", 1);
+			}
+		for (auto id : vomiters) Vomit(RE::TESForm::LookupByID<RE::Actor>(id));
+	}
+
+	namespace
+	{
+		struct DrinkSink : RE::BSTEventSink<RE::TESEquipEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* e, RE::BSTEventSource<RE::TESEquipEvent>*) override
+			{
+				if (!e || !e->equipped || !e->actor) return RE::BSEventNotifyControl::kContinue;
+				auto f = RE::TESForm::LookupByID(e->baseObject);
+				if (!IsAlcoholDrink(f)) return RE::BSEventNotifyControl::kContinue;
+				const RE::FormID aid = e->actor->GetFormID(), fid = e->baseObject;
+				SKSE::GetTaskInterface()->AddTask([aid, fid] { Drink(RE::TESForm::LookupByID<RE::Actor>(aid), RE::TESForm::LookupByID(fid)); });
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+	}
+
+	void ResetDrinks()
+	{
+		std::scoped_lock l(g_drunkLock);
+		g_drunk.clear();   // after loading: picked up again from the saved ability, with fresh times
+	}
+
+	void RegisterDrinkSink()
+	{
+		static DrinkSink sink;
+		if (auto src = RE::ScriptEventSourceHolder::GetSingleton()) src->AddEventSink<RE::TESEquipEvent>(&sink);
+	}
+
+	// what drink does to her - her own nature, fixed for her: 0 merry, 1 amorous, 2 maudlin, 3 mean, 4 can't hold it
+	int DrunkNature(RE::Actor* a)
+	{
+		if (!a) return 0;
+		const auto t = GetTraits(a);
+		const std::uint32_t h = (a->GetFormID() * 2654435761u) >> 7;
+		if (t.pers == kPassionate || t.pers == kPlayful) return h % 3 == 0 ? 0 : 1;
+		if (t.pers == kShy) return h % 2 ? 4 : 1;           // the shy ones loosen up - or fall over
+		if (t.pers == kProud) return h % 3 == 0 ? 3 : 0;
+		return static_cast<int>(h % 5);
+	}
+
+	const char* DrunkNatureName(int n)
+	{
+		static const char* names[] = { "merry drunk", "amorous drunk", "maudlin drunk", "mean drunk", "can't hold drink" };
+		return names[std::clamp(n, 0, 4)];
+	}
+
+	bool IsAlcoholDrink(RE::TESForm* f)
+	{
+		auto al = f ? f->As<RE::AlchemyItem>() : nullptr;
+		if (!al || !al->IsFood()) return false;
+		std::string n = al->GetName();
+		std::ranges::transform(n, n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		for (const char* k : { "mead", "ale", "wine", "brandy", "sujamma", "flin", "shein", "matze", "mazte", "rum", "whiskey", "beer", "cyrodilic", "firebrand", "alto", "emberbrand", "argonian bloodwine" })
+			if (n.find(k) != std::string::npos) return true;
+		return false;
+	}
+
+	void GiveDrink(RE::Actor* giver, RE::Actor* receiver, RE::FormID drink)
+	{
+		if (!giver || !receiver) return;
+		spdlog::info("drink: {} buys {} {:08X}", Name(giver), Name(receiver), drink);
+		Drink(receiver, RE::TESForm::LookupByID(drink));
+		if (giver->IsPlayerRef() && !receiver->IsPlayerRef()) {   // Legende counts your generosity (reputation only), LegendeAPI kGiveDrink
+			struct { std::uint32_t giver, receiver, drink; } msg{ giver->GetFormID(), receiver->GetFormID(), drink };
+			SKSE::GetMessagingInterface()->Dispatch(0x4C474444, &msg, sizeof(msg), "LegendeCore");
+		}
+	}
+
+	RE::AlchemyItem* TavernDrink()
+	{
+		static std::vector<RE::AlchemyItem*> drinks;
+		if (drinks.empty())
+			if (auto dh = RE::TESDataHandler::GetSingleton())
+				for (auto al : dh->GetFormArray<RE::AlchemyItem>()) {
+					if (!al || (al->GetFormID() >> 24) != 0) continue;   // Skyrim.esm only: plain tavern drinks
+					const std::string n = al->GetName();
+					if (n == "Nord Mead" || n == "Honningbrew Mead" || n == "Black-Briar Mead" || n == "Ale" || n == "Alto Wine" || n == "Wine" || n == "Spiced Wine") drinks.push_back(al);
+				}
+		return drinks.empty() ? nullptr : drinks[std::rand() % drinks.size()];
+	}
+
+	void GiftItem(RE::Actor* a, RE::TESForm* item, int count)
+	{
+		if (!a || !item || count <= 0) return;
+		if (IsAlcoholDrink(item)) pendingDrink[a->GetFormID()] = item->GetFormID();
+		std::scoped_lock l(g_lock);
+		Rel& r = GetRel(a);
+		const auto t = GetTraits(a);
+		const int cat = GiftCategory(item);
+		float value = static_cast<float>(std::max(1, item->GetGoldValue())) * static_cast<float>(count);
+		if (item->GetFormID() == 0xF) value = static_cast<float>(count) * (t.pers == kProud ? 0.1f : 0.5f);   // gold
+		float mult = 1.0f;
+		if (cat == t.likes) mult = 2.2f;
+		else if (cat == t.dislikes) mult = 0.3f;
+		if (t.pers == kRomantic) mult *= 1.15f;
+		r.giftValueRun += value * mult;
+		r.giftCountRun += count;
+		if (cat == t.likes) r.giftBestCat = cat;
+		else if (r.giftBestCat < 0) r.giftBestCat = (cat == t.dislikes ? 100 : cat);
+		if (auto kf = item->As<RE::BGSKeywordForm>(); kf && kf->HasKeywordString("HB_RomanticGift")) r.giftSpecial = item->GetFormID();
+	}
+
+	// Fable-style romantic gifts: they say more than gold ever could - to the right person
+	static void RomanticGift(RE::Actor* a, Rel& r, const Traits& t)
+	{
+		auto item = RE::TESForm::LookupByID(r.giftSpecial);
+		r.giftSpecial = 0;
+		if (!item) return;
+		const std::string ed = item->GetFormEditorID() ? item->GetFormEditorID() : "";
+		const std::string name = GameStr(item->GetName());
+		const bool open = InterestAllowed(a) && !r.friendzoned && !r.movedOn && !r.heartbroken;
+		if (!open) {
+			Quote(a, r.friendzoned ? "That's... sweet. But you know we're just friends, right?" : "That's very... forward of you. I don't know what to say.", 2);
+			Face(a, "puzzled", 4);
+			return;
+		}
+		float bonus = (t.pers == kRomantic || t.pers == kInfatuated || t.pers == kShy) ? 1.5f : (t.pers == kProud ? 0.7f : 1.0f);
+		const char* line = "For me? You're sweet.";
+		const auto id = item->GetLocalFormID();
+		if (id == 0x810) line = "A rose? In Skyrim? Where did you even... Thank you.";
+		else if (id == 0x811) line = "Honey pralines! You remembered I have a sweet tooth.";
+		else if (id == 0x812) { line = "You wrote this? For me? I... I'll read it tonight. Alone."; bonus *= 1.3f; }
+		else if (id == 0x814) line = "A locket... I'll keep you close to my heart. Always.";
+		else if (id == 0x813) {
+			if (r.stage >= kPartner) { line = "Is this... what I think it is? Oh, gods. Yes. Yes, a thousand times."; bonus *= 1.6f; Gain(r.trust, 6); }
+			else { line = "A ring? We're not... I mean... I'll keep it. For now."; }
+		}
+		Gain(r.desire, 4.0f * bonus);
+		Gain(r.aff, 3.0f * bonus);
+		AddSpark(a, r, 3.0f * bonus);
+		Quote(a, line, 1);
+		Face(a, "love", 6);
+		spdlog::info("romantic gift {} '{}' ({}) bonus {:.1f}", Name(a), name, ed, bonus);
+	}
+
+	void GiftDone(RE::Actor* a)
+	{
+		if (!a) return;
+		std::scoped_lock l(g_lock);
+		Rel& r = GetRel(a);
+		const auto t = GetTraits(a);
+		if (r.giftCountRun <= 0) { r.giftValueRun = 0; r.giftBestCat = -1; return; }
+		if (r.giftDay != Today()) { r.giftDay = Today(); r.giftsToday = 0; }
+		const float dimin = 1.0f / (1.0f + r.giftsToday * 0.7f);
+		const float pts = std::min(22.0f, (2.0f + std::sqrt(r.giftValueRun) * 0.55f) * dimin);
+		const bool loved = r.giftBestCat == t.likes;
+		AddSpark(a, r, loved ? 2.0f : 0.6f);
+		const bool disliked = r.giftBestCat == 100;
+		const bool special = r.giftSpecial != 0 || pendingDrink.contains(a->GetFormID());   // the romantic gift speaks for itself; a drink gets a toast, not "how beautiful"
+		if (disliked && !loved && !special) { Gain(r.aff, pts * 0.3f); Quote(a, Pick(Txt::giftMeh), 2); Face(a, "puzzled", 3); }
+		else { Gain(r.aff, pts); if (loved) { Gain(r.desire, 3); if (!special) { Quote(a, Pick(Txt::giftLove), 1); Face(a, "love", 5); } } else if (!special) { Quote(a, Pick(Txt::giftGood), 1); Face(a, "smile", 4); } }
+		if (loved && !r.likesKnown) { r.likesKnown = true; Toast(Fill(std::string("Now you know what {n} loves: ") + CatName(t.likes) + ".", a), 0); }
+		if (r.jeal > 0) Add(r.jeal, -std::min(15.0f, pts));
+		if (r.giftSpecial) RomanticGift(a, r, t);
+		BondGift(a, r, r.giftBestCat, loved);
+		r.giftsToday++; r.gifts++; r.lastGift = Now();
+		spdlog::info("gift {} value {:.0f} pts {:.1f} loved {}", Name(a), r.giftValueRun, pts, loved);
+		r.giftValueRun = 0; r.giftCountRun = 0; r.giftBestCat = -1;
+		UpdateStage(a, r);
+		// you bought her a drink: she takes a sip right away (Legende makes it count)
+		if (auto it = pendingDrink.find(a->GetFormID()); it != pendingDrink.end()) {
+			const RE::FormID d = it->second;
+			pendingDrink.erase(it);
+			if (auto item = RE::TESForm::LookupByID<RE::TESBoundObject>(d)) a->RemoveItem(item, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			Quote(a, Pick(std::vector<const char*>{ "Cheers! To you.", IsFemale(a) ? "Mmm. You know how to treat a lady." : "Mmm. You know how to treat me.", "Skål! ...That's good.", "To us." }), 1);
+			GiveDrink(P(), a, d);
+		}
+	}
+
+	// ================================================================== NPC-initiated prompts
+	void PromptAnswered(RE::Actor* a, const std::string& act, const std::string& ans)
+	{
+		if (!a) return;
+		std::scoped_lock l(g_lock);
+		Rel& r = GetRel(a);
+		const double now = Now();
+		const bool yes = ans == "a" || ans == "x";
+		if (act.starts_with("ly_")) { SpecialAnswer(a, r, act, ans); return; }
+		if (act == "reunion") BondReunion(a, r, ans, r.awayDays);
+		r.lastInit = now;
+		if ((act == "sleep_after" || act == "sleep_cuddle") && ans == "a") StressAdd(-20.0f, Fill("a night in {n}'s arms", a).c_str());
+		if (act == "sit_comfort" && ans == "a") StressAdd(-12.0f, Fill("{n} holds you", a).c_str());
+		if (act == "sit_drink" && ans == "a") {
+			// she buys you one - and one for herself: you drink together
+			auto d = TavernDrink();
+			const RE::FormID did = d ? d->GetFormID() : 0;
+			Toast(Fill(std::string("{n} buys you ") + (d ? d->GetName() : std::string("a drink")) + ". You drink together.", a), 1);
+			// you really drink it: into your hand and down - Stress and Fear lowers your stress as with any drink,
+			// and Heartbound counts it through the same equip event as drinking from your inventory
+			if (d) {
+				P()->AddObjectToContainer(d, nullptr, 1, nullptr);
+				RE::ActorEquipManager::GetSingleton()->EquipObject(P(), d);
+			}
+			GiveDrink(a, a, did);
+			Quote(a, Pick(std::vector<const char*>{ "To good company!", "Skål!", "Here's to you. Drink up!" }), 1);
+		}
+		if (act.starts_with("sit_")) {
+			if (ans == "b") { Add(r.aff, -2); Add(r.desire, -3); r.lastRejected = now; Quote(a, act == "sit_mara" ? "...I see. Forget I asked." : "Fine. Suit yourself.", 2); Face(a, "sad", 4); }
+			else if (ans == "x") { Gain(r.aff, 1); }
+			else { Gain(r.aff, 3); Gain(r.trust, 2); AddSpark(a, r, 1.5f); }
+		} else if (act == "strip") {
+			const auto t = GetTraits(a);
+			if (ans == "a") { Gain(r.desire, 6); Gain(r.aff, 2); Face(a, "love", 6); }
+			else {
+				Add(r.aff, ans == "b" ? -3.0f : -1.0f); r.lastRejected = now; r.lastHurt = now; Add(r.desire, -6);
+				const char* l = t.pers == kBold ? "Ha! Suit yourself. You know where to find me." :
+					t.pers == kPlayful ? "Oh, come on! ...Fine. But you'll regret it." :
+					t.pers == kInfatuated ? "I... I thought you'd want me. Is something wrong with me?" : "...Right. I'll get dressed.";
+				Quote(a, l, 2);
+				Face(a, t.pers == kBold || t.pers == kPlayful ? "happy" : "sad", 5);
+			}
+		} else if (act == "kiss" || act == "hug" || act == "hands" || act == "embrace" || act == "carry" || act == "sex" || act == "bed_join" || act == "reunion") {
+			if (ans == "b") {
+				const float hurt = act == "sex" ? 3.0f : 2.0f;
+				Add(r.aff, -hurt); Add(r.desire, -4); r.lastHurt = now; r.lastRejected = now;
+				Quote(a, act == "sex" ? "Oh… never mind. Another time." : "…I see.", 2);
+				Face(a, "sad", 4);
+			}
+		} else if (act == "confront") {
+			if (ans == "a") {
+				const int c = Chance(a, "apologize");
+				if (Rand01() * 100 < static_cast<float>(std::max(c, 15))) { Add(r.jeal, -35); r.confrontPending = false; Quote(a, Pick(Txt::apologyOk), 1); Face(a, "sad", 3); }
+				else { Add(r.trust, -5); Quote(a, Pick(Txt::apologyBad), 2); Face(a, "angry", 4); }
+			} else if (ans == "x") {
+				r.confrontPending = false;
+				const int c = Chance(a, "poly_talk");
+				if (c > 0 && Rand01() * 100 < static_cast<float>(c)) { r.polyOverride = 1; Add(r.jeal, -45); Quote(a, "…If you don't love me any less. Then I'll try.", 1); }
+				else { Add(r.jeal, 10); Add(r.aff, -6); Quote(a, "Both of us? You can't be serious.", 3); Face(a, "angry", 5); }
+			} else {
+				Add(r.jeal, 12); Add(r.aff, -10); Add(r.trust, -10);
+				Face(a, "angry", 6);
+				if (Cfg("breakups") && r.stage >= kPartner && (r.jeal >= 85 || r.aff < 30)) {
+					r.stage = kFriend; r.desire = std::min(r.desire, 10.0f);
+					Quote(a, "Then we are finished.", 3);
+					Toast(Fill("{n} has broken up with you.", a), 2);
+					UpdateStage(a, r, false);
+				} else {
+					Quote(a, "So that's how you talk to me.", 3);
+				}
+				r.confrontPending = false;
+			}
+		} else if (act == "admire_approach") {
+			r.admirerDone = true;
+			if (ans == "a") { Gain(r.aff, 10); Gain(r.desire, 14); Quote(a, "I knew you were the one I've been looking for.", 1); Face(a, "blush", 6); }
+			else if (ans == "x") { Gain(r.aff, 7); Quote(a, "Then… we'll just talk. For now.", 0); Face(a, "smile", 4); }
+			else { Add(r.desire, -10); r.lastRejected = now; Quote(a, "Oh. Sorry to bother you.", 2); Face(a, "sad", 4); }
+		} else if (act == "proposition" || act == "date_invite") {
+			if (ans == "a") { Gain(r.desire, 6); ArrangeMeeting(a, act == "proposition" && r.stage < kPartner); }
+			else if (ans == "x") { Quote(a, "Pity. Maybe another time.", 0); }
+			else { Add(r.aff, -4); Add(r.desire, -8); r.lastRejected = now; r.blockedUntil = now + 3.0; Quote(a, "…Forget I asked.", 2); Face(a, "sad", 4); }
+		} else if (act == "confess") {
+			r.confessed = true;
+			r.secret = false;
+			r.lastConfess = now;
+			if (ans == "a") {
+				r.stage = kPartner; r.heartbroken = false; Gain(r.aff, 10); Gain(r.trust, 10); Gain(r.desire, 10);
+				Quote(a, "You... really? I've waited so long to hear that.", 1);
+				Toast(Fill("♥ {n} is now your partner.", a), 4);
+				Face(a, "love", 8);
+			} else if (ans == "x") {
+				r.confessed = false; r.secret = true; r.blockedUntil = now + 3.0;
+				Add(r.aff, -2);
+				Quote(a, "I understand. I... I'll wait. Just don't make me wait forever.", 2);
+				Face(a, "sad", 5);
+			} else {
+				r.rejections++;
+				Add(r.aff, -18); Add(r.trust, -10);
+				r.stage = kFriend;
+				Heartbreak(a, r, false);
+			}
+		} else if (act == "worry") {
+			r.lastWorry = now;
+			if (ans == "a") { Gain(r.aff, 3); Gain(r.trust, 4); StressAdd(-8.0f, Fill("{n} looked after you", a).c_str()); }
+			else if (ans == "b") { Add(r.aff, -2); Quote(a, "Fine. Next time I'll just watch you die, then.", 2); }
+		} else if (act == "neglect") {
+			r.neglected = false;
+			if (ans == "a") {
+				if (Rand01() < 0.75f) { Gain(r.trust, 4); Gain(r.aff, 3); Quote(a, "...Then show me. Stay a while.", 1); }
+				else { Add(r.trust, -2); Quote(a, "Words. Always just words.", 2); }
+			} else if (ans == "x") { Add(r.aff, -4); Add(r.trust, -3); Quote(a, "Things to do. There always are.", 2); Face(a, "sad", 5); }
+			else {
+				Add(r.aff, -9); Add(r.trust, -8); Face(a, "angry", 6);
+				if (Cfg("breakups") && r.aff < 35) {
+					r.stage = kFriend; r.desire = std::min(r.desire, 10.0f);
+					Quote(a, "A scene? Then let me end it. We're done.", 3);
+					Toast(Fill("{n} has broken up with you.", a), 2);
+				} else {
+					Quote(a, "Don't you dare talk to me like that.", 3);
+				}
+			}
+		} else if (act == "gift") {
+			// the NPC gives something - Papyrus hands the item over
+		}
+		UpdateStage(a, r);
+		(void)yes;
+	}
+
+	// ================================================================== meetings
+	void ArrangeMeeting(RE::Actor* a, bool affair, int forceType)
+	{
+		std::scoped_lock l(g_lock);
+		if (g_rdv.active) return;
+		g_rdv = {};
+		g_rdv.actor = a->GetFormID();
+		g_rdv.affair = affair;
+		// the NPC decides: at home in bed (if not travelling with the player) or outside at a wall
+		const bool follower = a->IsPlayerTeammate();
+		g_rdv.type = forceType >= 0 ? forceType : ((!follower && Rand01() < 0.5f) ? kRdvHome : kRdvOutside);
+		if (auto sp = Spouse(a); sp && g_rdv.type == kRdvHome) {
+			// married: never at home - somewhere quiet, where nobody knows them
+			g_rdv.type = kRdvOutside;
+			const char* who = sp->IsFemale() ? "wife" : "husband";
+			const std::string spn = sp->GetName() ? sp->GetName() : "";
+			if (const auto* spf = FindSpecial(a); !(spf && spf->invite))
+				Quote(a, std::string("Not at my house - ") + (spn.empty() ? std::string("my ") + who : spn) + " sleeps there. I'll find us a quiet place. Watch for my sign.", 1);
+		}
+		const double day = std::floor(Now());
+		const float startHour = 21.0f + std::floor(Rand01() * 3.0f);   // 21, 22 or 23 o'clock
+		double start = day + startHour / 24.0;
+		if (Now() > start - 1.0 / 24.0) start += 1.0;   // too late for tonight: tomorrow
+		g_rdv.start = start;
+		g_rdv.end = start + 3.0 / 24.0;
+		g_rdv.active = false;   // becomes active when Papyrus reports the spot
+		SendEvent("HB_Initiative", g_rdv.type == kRdvHome ? "meet_home" : "meet_spot", static_cast<float>(g_rdv.type), a);
+	}
+
+	void SetMeetingSpot(RE::Actor* a, RE::TESObjectREFR* spot, const std::string& place, int type)
+	{
+		std::scoped_lock l(g_lock);
+		if (!a || g_rdv.actor != a->GetFormID()) return;
+		g_rdv.type = type;
+		g_rdv.spot = spot ? spot->GetFormID() : 0;
+		if (spot) {
+			const auto p = spot->GetPosition();
+			g_rdv.x = p.x; g_rdv.y = p.y; g_rdv.z = p.z;
+			auto ws = spot->GetWorldspace();
+			g_rdv.worldOrCell = ws ? ws->GetFormID() : (spot->GetParentCell() ? spot->GetParentCell()->GetFormID() : 0);
+		}
+		strncpy_s(g_rdv.place, GameStr(place.c_str()).c_str(), _TRUNCATE);
+		g_rdv.active = true;
+		Rel& r = GetRel(a);
+		r.dates++;
+		const int h = static_cast<int>(std::lround((g_rdv.start - std::floor(g_rdv.start)) * 24.0)) % 24;
+		const bool tonight = std::floor(g_rdv.start) <= std::floor(Now());
+		std::string when = std::string(tonight ? "tonight" : "tomorrow") + " at " + std::to_string(h) + ":00";
+		const std::string placeU = GameStr(place.c_str());
+		if (type == kRdvHome)
+			Toast(Fill("♥ Date: {n} expects you " + when + " at {his} home" + (placeU.empty() ? "" : " (" + placeU + ")") + ".", a), 1);
+		else
+			Toast(Fill("♥ Date: " + when + " – " + (placeU.empty() ? std::string("behind the houses") : placeU) + ". {n} will be waiting for you there.", a), 1);
+		std::string dest = "-";
+		if (spot) {
+			if (auto tp = spot->extraList.GetByType<RE::ExtraTeleport>(); tp && tp->teleportData) {
+				auto other = tp->teleportData->linkedDoor.get();
+				auto oc = other ? other->GetParentCell() : nullptr;
+				dest = oc ? std::string(oc->GetFullName()) + fmt::format(" ({:08X})", oc->GetFormID()) : "?";
+			}
+		}
+		spdlog::info("meeting {} type {} at {:.3f} ({}) spot {:08X} leads to {}", Name(a), type, g_rdv.start, place, g_rdv.spot, dest);
+	}
+
+	void MeetingDone(RE::Actor* a, int result)
+	{
+		std::scoped_lock l(g_lock);
+		if (!a || g_rdv.actor != a->GetFormID()) return;
+		Rel& r = GetRel(a);
+		if (result == 1) SceneEnded(a, "meeting");
+		else if (result == 0) { Add(r.aff, -3); Add(r.desire, -6); r.lastRejected = Now(); }
+		g_rdv = {};
+	}
+
+	void MeetingTick()
+	{
+		std::scoped_lock l(g_lock);
+		if (!g_rdv.active) return;
+		auto a = RE::TESForm::LookupByID<RE::Actor>(g_rdv.actor);
+		const double now = Now();
+		if (!a || a->IsDead()) { g_rdv = {}; return; }
+		if (now > g_rdv.end && !g_rdv.met) {
+			Rel& r = GetRel(a);
+			Add(r.aff, -12); Add(r.trust, -15); Add(r.desire, -15);
+			r.stoodUp++; r.lastHurt = now; r.blockedUntil = now + 7.0;
+			Toast(Fill("{n} waited for you in vain. {He} is hurt.", a), 2);
+			SendEvent("HB_Initiative", "meet_release", 0, a);
+			UpdateStage(a, r);
+			g_rdv = {};
+			return;
+		}
+		auto player = P();
+		if (!g_rdv.prepared && now >= g_rdv.start - 0.5 / 24.0) {
+			g_rdv.prepared = true;
+			SendEvent("HB_Initiative", "meet_prepare", static_cast<float>(g_rdv.type), a);
+			return;
+		}
+		if (g_rdv.prepared && !g_rdv.met) {
+			static auto lastDiag = std::chrono::steady_clock::time_point{};
+			if (std::chrono::steady_clock::now() - lastDiag > std::chrono::seconds(6)) {
+				lastDiag = std::chrono::steady_clock::now();
+				spdlog::info("meeting check: now {:.4f} start {:.4f} busy {} same cell {} loaded {} dist {:.0f}", now, g_rdv.start, AI::busy.load(),
+					a->GetParentCell() == player->GetParentCell(), a->Is3DLoaded(), a->GetPosition().GetDistance(player->GetPosition()));
+			}
+		}
+		if (g_rdv.prepared && !g_rdv.met && now >= g_rdv.start - 0.25 / 24.0 && !AI::busy) {
+			bool arrived = false;
+			if (g_rdv.type == kRdvHome) {
+				arrived = a->Is3DLoaded() && a->GetParentCell() == player->GetParentCell() && a->GetPosition().GetDistance(player->GetPosition()) < 900.0f;
+			} else {
+				const RE::NiPoint3 spot{ g_rdv.x, g_rdv.y, g_rdv.z };
+				arrived = player->GetPosition().GetDistance(spot) < 500.0f && a->Is3DLoaded() && a->GetPosition().GetDistance(player->GetPosition()) < 900.0f;
+			}
+			if (arrived) {
+				g_rdv.met = true;
+				AI::SetBusy(true);
+				SendEvent("HB_Initiative", "meet_arrived", static_cast<float>(g_rdv.type), a);
+			}
+		}
+	}
+
+	std::string MeetingGuide()
+	{
+		std::scoped_lock l(g_lock);
+		if (!g_rdv.active || g_rdv.met || !Cfg("guide")) return {};
+		const double now = Now();
+		if (now < g_rdv.start - 2.0 / 24.0) return {};
+		auto a = RE::TESForm::LookupByID<RE::Actor>(g_rdv.actor);
+		if (!a) return {};
+		auto player = P();
+		std::string head = "♥ " + Name(a) + " · ";
+		const int h = static_cast<int>(std::lround((g_rdv.start - std::floor(g_rdv.start)) * 24.0)) % 24;
+		const std::string when = now < g_rdv.start ? "from " + std::to_string(h) + ":00" : "waiting now";
+		RE::NiPoint3 target;
+		bool known = false;
+		auto ws = player->GetWorldspace();
+		if (g_rdv.spot && ws && ws->GetFormID() == g_rdv.worldOrCell) {
+			target = { g_rdv.x, g_rdv.y, g_rdv.z };
+			known = true;
+		} else if (g_rdv.type == kRdvHome && a->Is3DLoaded() && a->GetParentCell() == player->GetParentCell()) {
+			target = a->GetPosition();
+			known = true;
+		}
+		std::string place = g_rdv.place[0] ? g_rdv.place : (g_rdv.type == kRdvHome ? "at " + Name(a) + "'s home" : "Meeting place");
+		if (!known) return head + place + " · " + when;
+		const auto pp = player->GetPosition();
+		const float dx = target.x - pp.x, dy = target.y - pp.y;
+		const float dist = std::sqrt(dx * dx + dy * dy) / 70.0f;   // ~meters
+		float ang = std::atan2(dx, dy) - player->GetAngleZ();
+		while (ang > 3.14159f) ang -= 6.28318f;
+		while (ang < -3.14159f) ang += 6.28318f;
+		const char* arrows[] = { "↑", "↗", "→", "↘", "↓", "↙", "←", "↖" };
+		int idx = static_cast<int>(std::lround(ang / (3.14159f / 4.0f)));
+		idx = ((idx % 8) + 8) % 8;
+		return head + place + " · " + arrows[idx] + " " + std::to_string(static_cast<int>(dist)) + " m · " + when;
+	}
+
+	// ================================================================== upkeep
+	// ---- violence: you hit someone Heartbound knows (not a follower - in a fight anyone can catch a stray blow)
+	namespace
+	{
+		struct HitSink : RE::BSTEventSink<RE::TESHitEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESHitEvent* e, RE::BSTEventSource<RE::TESHitEvent>*) override
+			{
+				if (!e || !e->cause || !e->target || !e->cause->IsPlayerRef()) return RE::BSEventNotifyControl::kContinue;
+				auto a = e->target->As<RE::Actor>();
+				if (!a || a->IsDead() || !IsRomanceable(a) || a->IsPlayerTeammate()) return RE::BSEventNotifyControl::kContinue;
+				// self-defence: she was attacking you - that is a fight, not abuse
+				if (a->IsInCombat()) {
+					if (auto ct = a->GetActorRuntimeData().currentCombatTarget.get(); ct && ct.get() == P()) return RE::BSEventNotifyControl::kContinue;
+				}
+				// only a real blow counts: a weapon or fist, or a hostile spell - not a drink, a buff or one of our own effects
+				auto src = e->source ? RE::TESForm::LookupByID(e->source) : nullptr;
+				bool blow = src && src->Is(RE::FormType::Weapon);   // fists are the Unarmed weapon too
+				if (auto mi = src ? src->As<RE::MagicItem>() : nullptr) blow = mi->IsHostile();
+				if (!blow) { spdlog::info("hit ignored: {} touched by {:08X} (not a blow)", Name(a), e->source); return RE::BSEventNotifyControl::kContinue; }
+				const RE::FormID id = a->GetFormID();
+				SKSE::GetTaskInterface()->AddTask([id] { OnPlayerHit(id); });
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+	}
+
+	void OnPlayerHit(RE::FormID id)
+	{
+		auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+		if (!a) return;
+		std::scoped_lock l(g_lock);
+		Rel* rp = FindRel(id);
+		if (!rp) return;   // a stranger: that is a matter for the guards and your reputation, not for your heart
+		Rel& r = *rp;
+		if (r.lifeState == 1 || r.lifeState == 2) return;   // she follows you: in a fight a stray blow happens
+		const double now = Now();
+		if (now - r.lastHit < 0.0007) return;   // one blow, not every frame of a power attack (~1 minute game time)
+		r.lastHit = now;
+		r.hits++;
+		const bool close = r.stage >= kSmitten || r.affair;
+		Add(r.fear, close ? 30.0f : 22.0f);
+		Add(r.aff, close ? -14.0f : -8.0f);
+		Add(r.trust, close ? -22.0f : -12.0f);
+		r.desire = std::max(0.0f, r.desire - 15.0f);
+		r.lastHurt = now;
+		const auto t = GetTraits(a);
+		UI::EmoteSym(a, "disgust");
+		SKSE::GetTaskInterface()->AddTask([id] {
+			std::thread([id] {
+				std::this_thread::sleep_for(std::chrono::milliseconds(900));
+				SKSE::GetTaskInterface()->AddTask([id] { if (auto x = RE::TESForm::LookupByID<RE::Actor>(id)) UI::EmoteSym(x, "fear"); });
+			}).detach();
+		});
+		const char* line = t.pers == kBold || t.pers == kProud ? (close ? "You... you hit me. After everything. Don't you ever touch me again." : "Try that again and you'll lose the hand.")
+		                 : close ? (r.hits > 1 ? "Please... please stop. I'll do anything, just stop." : "Why...? Why would you do that to me?")
+		                         : "Gods! Stay away from me!";
+		Quote(a, line, 2);
+		Face(a, "hurt", 8);
+		StressAdd(4.0f, "what you just did");
+		spdlog::info("hit: {} fear {:.0f} aff {:.0f} trust {:.0f} (hit #{})", Name(a), r.fear, r.aff, r.trust, r.hits);
+		if (close && r.hits >= 3 && !r.heartbroken) Heartbreak(a, r, false);   // three times is the end
+		UpdateStage(a, r);
+	}
+
+	void RegisterHitSink()
+	{
+		static HitSink sink;
+		if (auto src = RE::ScriptEventSourceHolder::GetSingleton()) src->AddEventSink<RE::TESHitEvent>(&sink);
+	}
+
+	void DailyUpkeep()
+	{
+		std::scoped_lock l(g_lock);
+		const int day = Today();
+		for (auto& [id, r] : g_rels) {
+			if (r.lastDecay < 0) { r.lastDecay = day; continue; }
+			int steps = std::min(30, day - static_cast<int>(r.lastDecay));
+			if (steps <= 0) continue;
+			auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+			for (int i = 0; i < steps; ++i) {
+				Add(r.jeal, -6);
+				if (r.fear > 0) r.fear = std::max(0.0f, r.fear - (r.fear > 50 ? 0.5f : 1.0f));   // fear fades very slowly
+				const float floor = r.stage >= kPartner ? 20.0f : 0.0f;
+				r.desire = std::max(floor, r.desire - 4.0f);
+				const double absent = (r.lastDecay + i + 1) - r.lastSeen;
+				if (r.stage >= kPartner && absent > 3.0) {
+					r.aff = std::max(40.0f, r.aff - 0.5f);
+					Add(r.desire, 7);   // longing
+				}
+				if (r.stage >= kPartner && absent >= 2.0) { r.reunionPending = true; r.awayDays = static_cast<float>(absent); }
+				if (r.stage >= kPartner && absent >= 6.0 && GetTraits(a).pers != kProud) r.neglected = true;
+				if (r.heartbroken && a && r.lastDecay + i + 1 >= r.healDay) HealHeart(a, r);
+				if (r.stage < kPartner && absent > 10.0) r.aff = std::max(0.0f, r.aff - 0.3f);
+				BondDaily(a, r, absent, r.lastDecay + i + 1);
+			}
+			r.lastDecay = day;
+			if (a) UpdateStage(a, r, false);
+		}
+	}
+
+	void ImportORomance(RE::Actor* a, float love, int partner, float like, float hate)
+	{
+		if (!a || !IsRomanceable(a)) return;
+		std::scoped_lock l(g_lock);
+		Rel& r = GetRel(a);
+		const float aff = Clamp(std::max(0.0f, like) * 0.5f + std::max(0.0f, love) * 2.0f - std::max(0.0f, hate) * 1.5f, 0, 92);
+		r.aff = std::max(r.aff, aff);
+		r.desire = std::max(r.desire, Clamp(love * 1.5f, 0, 60));
+		if (partner == 1 && r.stage < kPartner) { r.stage = kPartner; r.aff = std::max(r.aff, 60.0f); r.trust = std::max(r.trust, 50.0f); }
+		UpdateStage(a, r, false);
+		spdlog::info("imported ORomance {} love {} like {} hate {} partner {} -> aff {:.0f} stage {}", Name(a), love, like, hate, partner, r.aff, r.stage);
+	}
+
+	// ================================================================== gestures (Fable-style: everyone watching reacts)
+	int Gesture(const std::string& kind)
+	{
+		std::scoped_lock l(g_lock);
+		auto player = P();
+		std::vector<std::string> liked, disliked;
+		for (auto a : AI::NearbyActors(1300.0f)) {
+			bool los = false;
+			if (a->GetPosition().GetDistance(player->GetPosition()) > 500.0f && !a->HasLineOfSight(player, los)) continue;
+			if (a->IsInCombat() || a->IsHostileToActor(player)) continue;
+			const auto t = GetTraits(a);
+			const float attr = Attraction(a);
+			const bool romantic = kind == "wink" || kind == "kisshand";
+			float bonus = 0;
+			if (kind == "dance") bonus = t.pers == kPlayful ? 18 : t.pers == kProud ? -10 : 4;
+			else if (kind == "kisshand") bonus = t.pers == kRomantic ? 18 : t.pers == kShy ? 6 : 0;
+			else if (kind == "wink") bonus = t.pers == kPlayful || t.pers == kPassionate ? 14 : t.pers == kShy ? 8 : 0;
+			else if (kind == "bow") bonus = t.pers == kProud ? 20 : t.pers == kRomantic ? 8 : 2;
+			else if (kind == "laugh") bonus = t.pers == kPlayful ? 14 : 4;
+			else if (kind == "salute") bonus = t.pers == kProud || t.pers == kDevoted ? 12 : 0;
+			const float base = romantic ? attr : (attr * 0.5f + 20.0f);
+			const float score = base * 0.55f + bonus + Rand01() * 30.0f - 28.0f;
+			Rel* r = FindRel(a->GetFormID());
+			if (!r && score < 0) { disliked.push_back(Name(a)); continue; }
+			Rel& rr = r ? *r : GetRel(a);
+			if (rr.giftDay != Today()) { rr.giftDay = Today(); rr.giftsToday = 0; }
+			if (score >= 0) {
+				const float tired = rr.giftsToday >= 4 ? 0.3f : 1.0f;   // the same audience gets bored
+				Gain(rr.aff, (1.0f + score / 25.0f) * tired);
+				if (romantic && InterestAllowed(a)) Gain(rr.desire, (2.0f + score / 15.0f) * tired);
+				rr.giftsToday++;
+				if (romantic) AddSpark(a, rr, 0.4f * tired);
+				liked.push_back(Name(a));
+				Face(a, romantic && InterestAllowed(a) ? "blush" : "smile", 4);
+			} else {
+				Add(rr.aff, -0.5f);
+				disliked.push_back(Name(a));
+				Face(a, "puzzled", 3);
+			}
+			UpdateStage(a, rr, true);
+		}
+		auto join = [](const std::vector<std::string>& v) {
+			std::string s;
+			for (size_t i = 0; i < v.size() && i < 3; ++i) s += (i ? (i + 1 == std::min<size_t>(v.size(), 3) ? " and " : ", ") : "") + v[i];
+			if (v.size() > 3) s += " and others";
+			return s;
+		};
+		if (!liked.empty()) Toast("♥ " + join(liked) + (liked.size() == 1 ? " likes that." : " like that."), 1);
+		if (!disliked.empty()) Toast(join(disliked) + (disliked.size() == 1 ? " rolls their eyes." : " roll their eyes."), 0);
+		if (liked.empty() && disliked.empty()) Toast("No one saw it.", 0);
+		return static_cast<int>(liked.size());
+	}
+
+	// ================================================================== serialization helpers (Main.cpp)
+	void SerializeAll(SKSE::SerializationInterface* s)
+	{
+		std::scoped_lock l(g_lock);
+		if (s->OpenRecord('RELS', 1)) {
+			const std::uint32_t n = static_cast<std::uint32_t>(g_rels.size());
+			const std::uint32_t sz = sizeof(Rel);
+			s->WriteRecordData(n);
+			s->WriteRecordData(sz);
+			for (auto& [id, r] : g_rels) {
+				s->WriteRecordData(id);
+				s->WriteRecordData(&r, sz);
+			}
+		}
+		if (s->OpenRecord('RDVZ', 1)) {
+			const std::uint32_t sz = sizeof(Rendezvous);
+			s->WriteRecordData(sz);
+			s->WriteRecordData(&g_rdv, sz);
+			s->WriteRecordData(g_imported);
+		}
+	}
+
+	void DeserializeAll(SKSE::SerializationInterface* s)
+	{
+		std::scoped_lock l(g_lock);
+		g_rels.clear();
+		g_rdv = {};
+		g_imported = false;
+		std::uint32_t type, version, length;
+		while (s->GetNextRecordInfo(type, version, length)) {
+			if (type == 'RELS') {
+				std::uint32_t n = 0, sz = 0;
+				s->ReadRecordData(n);
+				s->ReadRecordData(sz);
+				std::vector<char> buf(sz);
+				for (std::uint32_t i = 0; i < n; ++i) {
+					RE::FormID id = 0, nid = 0;
+					s->ReadRecordData(id);
+					s->ReadRecordData(buf.data(), sz);
+					Rel r;
+					std::memcpy(&r, buf.data(), std::min<std::size_t>(sz, sizeof(Rel)));
+					if (s->ResolveFormID(id, nid)) g_rels[nid] = r;
+				}
+			} else if (type == 'RDVZ') {
+				std::uint32_t sz = 0;
+				s->ReadRecordData(sz);
+				std::vector<char> buf(sz);
+				s->ReadRecordData(buf.data(), sz);
+				std::memcpy(&g_rdv, buf.data(), std::min<std::size_t>(sz, sizeof(Rendezvous)));
+				RE::FormID nid = 0;
+				if (g_rdv.actor && s->ResolveFormID(g_rdv.actor, nid)) g_rdv.actor = nid; else g_rdv = {};
+				if (g_rdv.spot && s->ResolveFormID(g_rdv.spot, nid)) g_rdv.spot = nid;
+				if (g_rdv.worldOrCell && s->ResolveFormID(g_rdv.worldOrCell, nid)) g_rdv.worldOrCell = nid;
+				s->ReadRecordData(g_imported);
+			}
+		}
+		spdlog::info("loaded {} relationships, meeting {}", g_rels.size(), g_rdv.active);
+	}
+
+	void RevertAll()
+	{
+		LegendeReset();
+		std::scoped_lock l(g_lock);
+		g_rels.clear();
+		g_rdv = {};
+		g_imported = false;
+	}
+}

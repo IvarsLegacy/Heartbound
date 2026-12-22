@@ -1,0 +1,456 @@
+// Herzensband - romance for OStim Standalone (private, Claude 2026-12-15)
+// HerzensbandCore.dll owns the relationship data (SKSE co-save), all rules and chances, the NPC initiative
+// scheduler, the Prisma UI pages and all input (keyboard + gamepad). Papyrus (HB_Main) only executes what needs
+// the game's script API: OStim scenes, walking up to the player, facial expressions, the gift menu, time skip.
+#pragma once
+#include <RE/Skyrim.h>
+#include <SKSE/SKSE.h>
+#include <spdlog/spdlog.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <unordered_set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace HB
+{
+	constexpr int kVersion = 1;
+
+	// ------------------------------------------------------------------ stages
+	enum Stage : int
+	{
+		kStranger = 0,
+		kAcquaint = 1,
+		kFriend = 2,
+		kSmitten = 3,   // "verliebt" - automatic stages end here
+		kPartner = 4,
+		kEngaged = 5,
+		kMarried = 6
+	};
+
+	// ------------------------------------------------------------------ fixed traits (pure function of the form id)
+	enum Pers : int
+	{
+		kShy = 0,
+		kPassionate,
+		kRomantic,
+		kPlayful,
+		kProud,
+		kDevoted,
+		kBold,         // forward, takes what she wants
+		kInfatuated,   // hopelessly smitten - keeps trying, again and again
+		kPersCount
+	};
+	enum GiftCat : int
+	{
+		kCatJewelry = 0,
+		kCatFlowers,
+		kCatFood,
+		kCatBooks,
+		kCatWeapons,
+		kCatClothes,
+		kCatPotions,
+		kCatCount,
+		kCatOther = 99
+	};
+	struct Traits
+	{
+		int pers = 0;
+		int likes = 0;
+		int dislikes = 1;
+		int orient = 1;   // 0 hetero, 1 bi, 2 homo
+		int libido = 50;  // 0..100
+		int taste = 0;    // -15..15, personal liking of the player character
+		bool poly = false;
+	};
+
+	// ------------------------------------------------------------------ dynamic relationship (stored in the co-save)
+	// plain data, written as a block; new fields go to the end (the loader keeps defaults for missing bytes)
+	struct Rel
+	{
+		float aff = 0.0f;
+		float trust = 20.0f;
+		float desire = 0.0f;
+		float jeal = 0.0f;
+		std::int32_t stage = 0;
+		std::int32_t polyOverride = -1;   // -1 personality, 0 no, 1 accepts other partners
+		bool initAllowed = true;
+		bool initSexAllowed = true;
+		bool likesKnown = false;
+		bool affair = false;
+		bool confrontPending = false;
+		bool reunionPending = false;
+		bool admirerDone = false;
+		bool templeMarriage = false;
+		double firstMet = -1.0;
+		double lastTalk = -99.0;
+		double lastCompliment = -99.0;
+		double lastFlirt = -99.0;
+		double lastGift = -99.0;
+		double lastKiss = -99.0;
+		double lastHug = -99.0;
+		double lastIntimate = -99.0;
+		double lastInit = -99.0;
+		double lastSeen = -99.0;
+		double lastDecay = -1.0;
+		double lastHurt = -99.0;
+		double lastNpcGift = -99.0;
+		double lastPropose = -99.0;
+		double lastAdmire = -99.0;
+		std::int32_t giftDay = -1;
+		std::int32_t giftsToday = 0;
+		std::int32_t kisses = 0;
+		std::int32_t hugs = 0;
+		std::int32_t nights = 0;
+		std::int32_t intimate = 0;
+		std::int32_t gifts = 0;
+		std::int32_t dates = 0;
+		float giftValueRun = 0.0f;   // running gift (between GiftItem and GiftDone)
+		std::int32_t giftBestCat = -1;
+		std::int32_t giftCountRun = 0;
+		double blockedUntil = -99.0;   // stood up: no more invitations until then
+		double lastRejected = -99.0;
+		std::int32_t stoodUp = 0;
+		std::int32_t meetings = 0;
+		// feelings that grow by themselves (time together, shared danger)
+		bool secret = false;        // in love, but has not said it
+		bool confessed = false;     // has told the player
+		bool heartbroken = false;   // confession was rejected
+		bool neglected = false;     // partner left alone for days
+		double lastConfess = -99.0;
+		double lastWorry = -99.0;
+		float together = 0.0f;      // game hours spent together
+		std::int32_t rejections = 0;
+		bool movedOn = false;       // got over the player - romance is closed for good
+		double lastDinner = -99.0;
+		RE::FormID giftSpecial = 0;   // romantic gift in the current hand-over
+		double healDay = -1.0;      // when the heartbreak is over
+		bool friendzoned = false;   // "you're a dear friend" - romance much harder, maybe impossible
+		float spark = 0.0f;         // attraction that grew over time (0..30)
+		std::int32_t flirtFails = 0;
+		// reserved state for special characters (unused in the public build)
+		std::int32_t lyDone = 0;      // bit per station that has happened at least once
+		double lyNext = -99.0;        // no new station before this game day
+		bool lyBroken = false;        // she ended it (cold shoulder) - the mead talk can mend it
+		std::int32_t lyQuietYear = -1;
+		std::int32_t lyMorningDay = -1;
+		// life together (Bond.cpp)
+		float content = 70.0f;        // contentment as a partner: while high, love stays stable
+		double partnerSince = -1e9;   // game day you became a couple; below -1e8: not set (game days can be few, so no -1)
+		std::int32_t wishKind = 0;    // 0 none, 1 gift, 2 dinner, 3 time together, 4 a night together
+		std::int32_t wishCat = -1;
+		float wishBase = 0.0f;
+		double wishUntil = -1.0;
+		double lastWish = -99.0;
+		bool wishMissed = false;
+		std::int32_t annivDone = 0;   // monthly anniversaries already celebrated
+		double annivDay = -1.0;
+		bool annivGift = false;
+		bool annivForgot = false;
+		double lastLife = -99.0;
+		float awayDays = 0.0f;        // how long you were gone before the last reunion
+		std::int32_t mealDay = -1;    // household: a home-cooked meal once a day
+		double lastIncome = -99.0;    // household: her share every few days
+		// strangers: how often they have actually seen you (no love at first sight after ten minutes)
+		std::int32_t sightings = 0;
+		double lastSighting = -99.0;
+		RE::FormID lastHair = 0;      // partners notice a new hairstyle
+		// life together: 0 nothing, 1 follows you, 2 agreed to move in (follows you to her new home), 3 lives with you
+		std::int32_t lifeState = 0;
+		std::int32_t resSlot = -1;          // her resident slot in HB_LifeQuest (markers + packages)
+		RE::FormID homeCell = 0;
+		RE::FormID homeBed = 0;             // the bed you showed her (or the one she found)
+		RE::FormID homeKitchen = 0;         // cooking pot / spit
+		std::int32_t keepsJob = 0;          // 1 = 8-16 her own work, then home
+		std::int32_t homeSetup = 0;         // 1 while you are showing her around
+		bool outWithYou = false;            // she lives with you and is out with you now (not saved: after a load she is home again)
+		double lastHomeGreet = -99.0;
+		std::int32_t greetPending = 0;      // you just came home - she comes to you
+		std::uint32_t workplace = 0;        // hash of a registered workplace (0 = none / her own job)
+		float fear = 0.0f;                  // you hit her: 0..100, fades only very slowly - not to be fixed with a gift
+		double lastHit = -99.0;
+		std::int32_t hits = 0;
+	};
+	static_assert(std::is_trivially_copyable_v<Rel>);
+
+	// an arranged meeting: the NPC picks place and time, the player only says yes or no
+	enum RdvType : int
+	{
+		kRdvOutside = 0,   // at a house wall, at night
+		kRdvHome = 1       // at the NPC's home, in bed
+	};
+	struct Rendezvous
+	{
+		RE::FormID actor = 0;
+		RE::FormID spot = 0;         // wall reference (outside) or 0
+		RE::FormID worldOrCell = 0;  // worldspace of the spot
+		float x = 0, y = 0, z = 0;
+		double start = -1.0;         // game time (days) the window opens
+		double end = -1.0;
+		std::int32_t type = 0;
+		bool active = false;
+		bool prepared = false;       // the NPC was sent to the spot
+		bool met = false;
+		bool affair = false;
+		char place[96] = {};
+	};
+	static_assert(std::is_trivially_copyable_v<Rendezvous>);
+
+	// ------------------------------------------------------------------ settings (global file, shared by all saves)
+	struct SettingDef
+	{
+		const char* key;
+		const char* cat;
+		const char* label;
+		const char* help;
+		int def;
+		int min;
+		int max;
+		int step;
+		std::vector<const char*> options;   // choice labels (index = value - min); empty: toggle (0/1) or number
+		const char* unit = nullptr;          // number display, value / 10 when unit starts with '/'
+	};
+	const std::vector<SettingDef>& SettingDefs();
+	int Cfg(std::string_view key);
+	void SetCfg(std::string_view key, int value);
+	void LoadSettings();
+	void SaveSettings();
+
+	// ------------------------------------------------------------------ model
+	std::recursive_mutex& Lock();
+	double Now();        // game days
+	float Hour();        // 0..24
+	int Today();
+	Traits GetTraits(RE::Actor* a);
+
+	// famous women with fixed character and their own words
+	struct SpecialProfile
+	{
+		RE::FormID base;
+		const char* name;
+		int pers, likes, dislikes, libido, orient;
+		bool poly;
+		const char* reunion;   // when you come back
+		const char* confess;   // her confession
+		const char* invite;    // a secret invitation (whisper) - nullptr: none
+	};
+	const SpecialProfile* FindSpecial(RE::Actor* a);
+	// hooks for special characters with a story of their own (do nothing in the public build)
+	bool IsSpecial(RE::Actor* a);
+	void SpecialSync(RE::Actor* a, Rel& r);
+	void SpecialBreakup(RE::Actor* a);
+	void SpecialSpells(RE::Actor* a);
+	void SpecialStaffFix();
+	// a character with lines of her own: her version of a generic line (tags like [giggles] removed); else the line itself
+	std::string Persona(RE::Actor* a, const std::string& text);
+	std::string StripTags(const std::string& s);
+	void SpecialTick(double now);
+	// life together (Bond.cpp)
+	void BondCare(RE::Actor* a, Rel& r, float amount);
+	void BondDaily(RE::Actor* a, Rel& r, double absent, double day);
+	void BondGift(RE::Actor* a, Rel& r, int cat, bool loved);
+	void BondReunion(RE::Actor* a, Rel& r, const std::string& ans, double awayDays);
+	bool BondMoment(RE::Actor* a, Rel& r);
+	std::string BondJson(const Rel& r);
+	void BondRested();
+	void BondDebug(RE::Actor* a, const std::string& cmd);
+	// the player's own scene choice per category (Scenes.cpp)
+	const std::vector<std::pair<std::string, std::string>>& SceneCategories();
+	void LoadSceneCatalog();
+	std::string PickUserScene(const std::string& cat);
+	int ChosenCount(const std::string& cat);
+	int CandidateCount(const std::string& cat);
+	void ToggleUserScene(const std::string& cat, const std::string& id);
+	void ClearUserScenes(const std::string& cat);
+	std::vector<std::tuple<std::string, std::string, std::string, bool>> SceneList(const std::string& cat);   // a night together: Lover's Comfort, like a vanilla marriage
+	void SpecialDebug(const std::string& cmd);   // test only
+	bool SpecialPrompt(RE::Actor* a, const std::string& act, std::string& title, std::string& quote, std::string& oa, std::string& ox, std::string& ob);
+	void SpecialAnswer(RE::Actor* a, Rel& r, const std::string& act, const std::string& ans);
+	// her husband / his wife from the game's relationship data (not the player); nearby = loaded and within 2500 units
+	RE::TESNPC* Spouse(RE::Actor* a, RE::Actor** nearby = nullptr);
+	Rel* FindRel(RE::FormID id);
+	Rel& GetRel(RE::Actor* a);   // creates (and imports vanilla state) on first contact
+	std::vector<std::pair<RE::FormID, Rel*>> AllRels();
+	bool IsFemale(RE::Actor* a);
+	std::string Name(RE::Actor* a);
+	bool IsRomanceable(RE::Actor* a);        // adult humanoid NPC, alive, not the player
+	bool InterestAllowed(RE::Actor* a);      // settings + the NPC's own orientation
+	float Attraction(RE::Actor* a);          // 0..100, how much this NPC is drawn to the player
+	float Charm(std::vector<std::pair<std::string, int>>* parts = nullptr);
+	// how fearsome you look, Fable-style (Presence.cpp)
+	float Menace(std::vector<std::pair<std::string, int>>* parts = nullptr, RE::Actor* viewer = nullptr);
+	struct ItemLook { int attr = 0; int fear = 0; std::string why; };
+	ItemLook AutoLook(RE::TESObjectARMO* o);
+	ItemLook Look(RE::TESObjectARMO* o, bool* own = nullptr);
+	void SetLook(RE::TESObjectARMO* o, int attr, int fear);
+	void ResetLook(RE::TESObjectARMO* o);
+	std::vector<RE::TESObjectARMO*> WornPieces();
+	int OutfitAttraction();
+	std::string FitKey(RE::TESForm* f);
+	int ArmorStyle(std::string* name = nullptr);
+	bool InReach(RE::Actor* a, float maxDist);
+	RE::FormID HairId();
+	// life together (Life.cpp)
+	int LifeAttempt(RE::Actor* a, Rel& r, const std::string& what);
+	void LifeTick(RE::Actor* player);
+	bool HasRealJob(RE::Actor* a);
+	bool IsPlayerHome(RE::TESObjectCELL* c);
+	RE::TESObjectREFR* FindHomeSpot(RE::TESObjectCELL* c, const char* kind, RE::NiPoint3 from, const std::vector<RE::FormID>* skip = nullptr);
+	bool HomeNews(RE::Actor* a, Rel& r);   // greet you at home - true = said it
+	struct Workplace
+	{
+		std::string name;
+		std::uint32_t hash = 0;
+		RE::FormID package = 0, replaces = 0;
+		float from = 8.0f, to = 18.0f;
+		std::vector<RE::FormID> factions;
+	};
+	void LoadWorkplaces();
+	void AddWorkplace(Workplace w);
+	const Workplace* FindWorkplace(std::uint32_t hash);
+	const std::vector<Workplace>& Workplaces();
+	bool WorkHours(const Workplace& w, float hour);
+	bool AtWork(RE::Actor* a);
+	extern std::atomic<bool> g_lifeResync;
+	extern std::atomic<RE::FormID> g_lockedId;   // who stands in the conversation lock (still, facing you) right now
+	extern std::atomic<RE::FormID> g_holdId;   // she was walked up to you and is held there until it is over
+	extern std::chrono::steady_clock::time_point g_holdSince;   // set after loading: everyone's AI is checked at once
+	void VoiceCensus();
+	float StyleTaste(RE::Actor* a, int st);
+	float StyleEffect(RE::Actor* a, const Rel* r);
+	std::string StyleOpinion(RE::Actor* a);
+	float MenaceTaste(int pers);
+	float MenaceEffect(RE::Actor* a, const Rel* r);
+	int HairStyle();
+	bool HelmetOn();
+	bool NoticeHair(RE::Actor* a, Rel& r);
+	int AutoStage(const Rel& r, bool interested);
+	void UpdateStage(RE::Actor* a, Rel& r, bool announce = true);
+	int ShownStage(const Rel& r);
+	int DirtTier(RE::Actor* a);
+	bool InInn();
+	void OnPlayerHit(RE::FormID id);
+	void RegisterHitSink();   // you strike someone who knows you: fear, a crossed-out heart, lasting damage
+	float StressLevel();                        // Stress and Fear: 0..100, -1 = not installed
+	void StressAdd(float delta, const char* why);
+	int DrunkLevel(RE::Actor* a);        // 0 sober .. 3 (Heartbound's drunk ability)
+	RE::SpellItem* VomitSprayFor(RE::Actor* a);   // the spray spell, only if Animated Inebriation's model and sound are installed
+	void Drink(RE::Actor* a, RE::TESForm* drink);
+	bool IsAlcoholDrink(RE::TESForm* f);
+	void DrinkTick();
+	void ResetDrinks();
+	void RegisterDrinkSink();
+	int DrunkNature(RE::Actor* a);       // 0 merry, 1 amorous, 2 maudlin, 3 mean, 4 can't hold drink
+	const char* DrunkNatureName(int n);
+	bool Bloody(RE::Actor* a);
+	void Heartbreak(RE::Actor* a, Rel& r, bool byPlayer);
+	void AddSpark(RE::Actor* a, Rel& r, float amount);   // attraction can grow - if the character is open to it   // rejection or breakup: reaction and recovery by personality   // what the player sees (a secret crush still looks like a friend)
+	bool AcceptsOthers(RE::Actor* a, const Rel& r);
+	int PartnerCount();
+	const char* StageName(int stage, bool female);
+	const char* PersName(int pers);
+	void LoadVoicePacks();                                    // SKSE/Plugins/Herzensband/Voices/*.json
+	const char* VoicePackByType(RE::FormID voiceType);        // a pack that lists this voice type
+	const char* VoicePackFallback(bool female, int pers);     // a pack for this sex (and personality)
+	const char* CatName(int cat);
+	std::string MoodText(RE::Actor* a, const Rel& r);
+	std::string MoodKey(const Rel& r);
+	int Chance(RE::Actor* a, const std::string& action);   // -1 not available
+	std::string Unavailable(RE::Actor* a, const std::string& action);   // reason text, empty when available
+	int Attempt(RE::Actor* a, const std::string& action);  // 1 success, 0 failed, -1 not available
+	void SceneEnded(RE::Actor* a, const std::string& kind);
+	int ReportIntimacy(RE::Actor* partner, int level);
+	void GiftItem(RE::Actor* a, RE::TESForm* item, int count);
+	void GiftDone(RE::Actor* a);
+	void PromptAnswered(RE::Actor* a, const std::string& action, const std::string& answer);
+	void DailyUpkeep();
+	void ImportORomance(RE::Actor* a, float love, int partner, float like, float hate);
+	void ArrangeMeeting(RE::Actor* a, bool affair, int forceType = -1);                   // NPC chooses type and time, asks Papyrus for a spot
+	void SetMeetingSpot(RE::Actor* a, RE::TESObjectREFR* spot, const std::string& place, int type);
+	void MeetingDone(RE::Actor* a, int result);                       // 1 met and accepted, 0 met and declined
+	void MeetingTick();                                               // AI tick: prepare, arrive, stood up
+	std::string MeetingGuide();                                       // HUD line while a meeting is due
+	extern Rendezvous g_rdv;
+	extern bool g_imported;
+	int HotkeyCode(int idx);
+	void SerializeAll(SKSE::SerializationInterface* s);
+	void DeserializeAll(SKSE::SerializationInterface* s);
+	void RevertAll();
+
+	// Legende (optional): reputation in, relationship events out
+	struct LegendeMod { float charm = 0, attraction = 0, initiative = 1, aff0 = 0, trust0 = 0, weight = 0; bool valid = false; };
+	bool LegendeLoaded();
+	LegendeMod GetLegendeMod(RE::Actor* a);
+	void LegendeFirstMeeting(RE::Actor* a, Rel& r);
+	void LegendeBaseline(RE::Actor* a, const Rel& r);
+	void LegendeInfidelity(RE::Actor* betrayed, RE::Actor* other, bool seen);
+	void LegendeTick();
+	void LegendeReset();
+	void AddJealousy(RE::Actor* partner, float amount);
+
+	// ------------------------------------------------------------------ outputs
+	void Toast(const std::string& text, int kind = 0);   // 0 info, 1 love, 2 hurt, 3 jealous, 4 stage, 5 quote
+	void Narrate(const std::string& raw, RE::Actor* a, int kind);
+	void Speak(RE::Actor* a, const std::string& text);
+	void Quote(RE::Actor* a, const std::string& text, int kind = 5);
+	void Say(RE::Actor* a, const std::string& key);
+	std::string GameStr(const char* s);
+	void Face(RE::Actor* a, const char* mood, float seconds = 4.0f);
+	void SendEvent(const char* name, const std::string& str, float num, RE::TESForm* sender);
+	std::string Pick(const std::vector<const char*>& pool);
+	std::string Fill(std::string text, RE::Actor* a);   // {n} name, {he}/{He}/{him}/{his}/{His}/{himself} pronouns (female: she/She/her/her/Her/herself)
+	float Rand01();
+
+	// ------------------------------------------------------------------ UI (UI.cpp)
+	namespace UI
+	{
+		void Init();
+		bool Ready();
+		void OpenMain();
+		void OpenPerson(RE::Actor* a);
+		void OpenTalk(RE::Actor* a);
+		bool TalkingTo(RE::FormID id);   // our quick dialogue is open on her
+		void EmoteSym(RE::Actor* a, const char* sym);   // heart, hearts, broken, cloud, question, disgust, fear   // quick dialogue (hold Activate)
+		void CloseMenu();
+		bool MenuOpen();
+		bool PromptOpen();
+		bool Ask(RE::Actor* a, const std::string& action);   // false: no prompt needed (auto)
+		void Emote(RE::Actor* a, const char* mood);
+		void FrameScene(RE::Actor* npc);
+		float FreeRoom(RE::Actor* npc);   // smallest free distance around the two of you (12 directions, knee and hip height), max 200
+		void EndSceneCamera();
+		void DebugCommand(const std::string& c);   // free camera: a clear view of the couple from the most open side of the room
+		void ShowToast(const std::string& text, int kind);
+		void PadInput(const char* act);
+		void OnHotkey();
+		void Refresh();
+		void SetGuide(const std::string& text);
+		std::string DebugPage(const std::string& page, RE::FormID person);
+		std::string ViewState();
+		void ProcessInput(RE::InputEvent* const* ev);
+		extern std::atomic<bool> inScene;
+	}
+	int Gesture(const std::string& kind);
+	void StartSelfTest(int withScene);   // console: cgf "HB_Core.SelfTest" 0  -> results in Herzensband.log (lines "TEST")
+
+	// ------------------------------------------------------------------ AI (AI.cpp)
+	namespace AI
+	{
+		void Start();
+		void Tick();   // main thread
+		extern std::atomic<bool> busy;
+		extern std::atomic<double> busySince;
+		void SetBusy(bool b);
+		void TogetherAndDanger(double now);
+		std::vector<RE::Actor*> BedPartners();
+		std::vector<RE::Actor*> NearbyActors(float radius);
+	}
+}

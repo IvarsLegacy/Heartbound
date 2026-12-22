@@ -1,0 +1,607 @@
+// Herzensband - who wants what, and when (runs on the main thread once per second)
+#include "HB.h"
+
+#include <chrono>
+#include <cmath>
+#include <thread>
+
+namespace HB::AI
+{
+	std::atomic<bool> busy{ false };
+	std::atomic<double> busySince{ 0.0 };
+
+	namespace
+	{
+		std::atomic<bool> pending{ false };
+		double nextPartner = 0, nextAdmirer = 0;
+		RE::FormID lastFurniture = 0;
+		std::unordered_map<std::string, int> sitDay;
+		std::unordered_map<RE::FormID, int> sentRank;
+		std::unordered_map<RE::FormID, double> flowerAt;   // each situation once a day
+		std::unordered_map<RE::FormID, double> realCooldown;
+		std::string lastGuide;
+
+		double RealNow()
+		{
+			using namespace std::chrono;
+			return duration<double>(steady_clock::now().time_since_epoch()).count();
+		}
+
+		RE::PlayerCharacter* P() { return RE::PlayerCharacter::GetSingleton(); }
+
+		bool InDialogueWith(RE::Actor* a)
+		{
+			auto mtm = RE::MenuTopicManager::GetSingleton();
+			if (!mtm) return false;
+			auto sp = mtm->speaker.get();
+			return sp && sp.get() == a;
+		}
+
+		bool ActorFree(RE::Actor* a)
+		{
+			if (!a || !a->Is3DLoaded() || a->IsDead() || a->IsInCombat() || a->IsInKillMove()) return false;
+			if (a->IsHostileToActor(P()) || a->IsAngryWithPlayer()) return false;
+			auto st = a->AsActorState();
+			if (!st || st->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) return false;
+			if (st->IsBleedingOut() || st->IsSwimming() || a->IsOnMount()) return false;
+			if (InDialogueWith(a)) return false;
+			return true;
+		}
+
+		bool MenusClear()
+		{
+			auto ui = RE::UI::GetSingleton();
+			if (!ui || ui->GameIsPaused()) return false;
+			for (auto m : { RE::DialogueMenu::MENU_NAME, RE::LoadingMenu::MENU_NAME, RE::MainMenu::MENU_NAME, RE::Console::MENU_NAME,
+					 RE::BarterMenu::MENU_NAME, RE::ContainerMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::FavoritesMenu::MENU_NAME,
+					 RE::SleepWaitMenu::MENU_NAME, RE::LockpickingMenu::MENU_NAME, RE::BookMenu::MENU_NAME })
+				if (ui->IsMenuOpen(m)) return false;
+			return !UI::MenuOpen() && !UI::PromptOpen();
+		}
+
+		bool PlayerFree(bool allowFurniture)
+		{
+			auto p = P();
+			if (!p || p->IsDead() || p->IsInCombat() || p->IsInKillMove()) return false;
+			auto st = p->AsActorState();
+			if (!st) return false;
+			if (!allowFurniture && st->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) return false;
+			if (st->IsSwimming() || st->IsBleedingOut()) return false;
+			if (Cfg("blockMounted") && p->IsOnMount()) return false;
+			if (Cfg("blockWeapon") && st->IsWeaponDrawn()) return false;
+			if (Cfg("blockSneak") && p->IsSneaking()) return false;
+			return MenusClear();
+		}
+
+		float Dist(RE::Actor* a) { return a->GetPosition().GetDistance(P()->GetPosition()); }
+
+		void Fire(const char* action, RE::Actor* a, float num = 0)
+		{
+			SetBusy(true);
+			realCooldown[a->GetFormID()] = RealNow() + 150.0;
+			spdlog::info("initiative {} -> {}", Name(a), action);
+			if (std::string_view(action).starts_with("sit_")) sitDay[action] = static_cast<int>(Now());
+			SendEvent("HB_Initiative", action, num, a);
+		}
+
+		double FreqSeconds()
+		{
+			switch (Cfg("initFreq")) {
+			case 1: return 540;
+			case 3: return 130;
+			case 4: return 70;
+			default: return 270;
+			}
+		}
+
+		bool PartnerInitiative()
+		{
+			const double now = Now();
+			const float hour = Hour();
+			const bool night = hour >= 20.0f || hour < 5.0f;
+			auto cell = P()->GetParentCell();
+			const bool interior = cell && cell->IsInteriorCell();
+			struct Cand { RE::Actor* a; const char* act; float w; };
+			std::vector<Cand> c;
+			for (auto a : NearbyActors(1900.0f)) {
+				Rel* r = FindRel(a->GetFormID());
+				if (!r || !r->initAllowed || !ActorFree(a)) continue;
+				if (auto it = realCooldown.find(a->GetFormID()); it != realCooldown.end() && it->second > RealNow()) continue;
+				// urgent ones first
+				if (r->neglected && r->stage >= kPartner) { r->reunionPending = false; Fire("neglect", a); return true; }
+				if (r->reunionPending && r->stage >= kPartner) { Fire("reunion", a); return true; }
+				if (r->confrontPending && r->jeal >= 55) { Fire("confront", a); return true; }
+				// life together: an anniversary today, a forgotten one, a wish that was missed - she says it now
+				if (r->stage >= kPartner && r->partnerSince > -1e8) {
+					const int months = static_cast<int>((now - r->partnerSince) / 30.0);
+					if (((months >= 1 && months > r->annivDone) || r->annivForgot || r->wishMissed) && BondMoment(a, *r)) {
+						r->lastInit = now; realCooldown[a->GetFormID()] = RealNow() + 150.0; return true;
+					}
+				}
+				if (r->heartbroken && r->stage < kPartner) continue;
+				if (now - r->lastInit < (GetTraits(a).pers == kInfatuated ? 0.7 : 1.5) / 24.0) continue;
+				// a secret crush: little signs, then one day the confession
+				if (r->secret && r->stage == kSmitten) {
+					const float sb = 0.5f + r->desire / 80.0f;
+					c.push_back({ a, "touch", 2.5f * sb });
+					c.push_back({ a, "smile", 1.5f * sb });
+					// the shy ones never say it: a rose appears in your pack (at most every two days)
+					if (GetTraits(a).pers == kShy && now - flowerAt[a->GetFormID()] > 2.0) c.push_back({ a, "flower", 1.2f * sb });
+					if (r->desire >= 55 && r->aff >= 55 && now >= r->blockedUntil && now - r->lastConfess > 3.0 && r->together >= 6.0f)
+						c.push_back({ a, "confess", (2.0f + (r->jeal >= 30 ? 2.0f : 0.0f)) * sb });
+					continue;
+				}
+				if (r->stage < Cfg("initMinStage")) continue;
+				{
+					// her husband is close by: just a secret glance, nothing more
+					RE::Actor* sn = nullptr;
+					if (Spouse(a, &sn) && sn) { c.push_back({ a, "smile", 1.0f }); continue; }
+				}
+				const float base = 0.5f + (r->aff + r->desire) / 120.0f;
+				const bool interested = InterestAllowed(a);
+				// situations: the place and the moment make the request
+				{
+					const int today = static_cast<int>(now);
+					auto fresh = [&](const char* k) { auto it = sitDay.find(k); return it == sitDay.end() || it->second != today; };
+					auto use = [&](const char* k, float w) { if (fresh(k)) c.push_back({ a, k, w * base }); };
+					const bool close = r->stage >= kSmitten || r->affair;
+					auto sky = RE::Sky::GetSingleton();
+					auto w = sky ? sky->currentWeather : nullptr;
+					const bool wet = w && (w->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy) || w->data.flags.any(RE::TESWeather::WeatherDataFlag::kSnow));
+					const bool clear = w && w->data.flags.any(RE::TESWeather::WeatherDataFlag::kPleasant);
+					if (!interior && wet && r->stage >= kFriend) use("sit_rain", 6.0f);
+					if (!interior && clear && close && interested && hour >= 18.0f && hour < 20.5f) use("sit_sunset", 7.0f);
+					if (InInn() && night && close && interested && r->desire >= 45 && Cfg("initSex")) use("sit_room", 6.0f);
+					if (Cfg("drunk") && InInn() && r->stage >= kFriend && hour >= 16.0f) use("sit_drink", 5.0f);   // she buys you a drink
+					if (r->stage >= kPartner && StressLevel() >= 65.0f) use("sit_comfort", 9.0f);  // you look worn out: she comes to hold you
+					if (cell && cell->GetFormID() == 0x16BD7 && r->stage == kPartner) use("sit_mara", 12.0f);
+				}
+				c.push_back({ a, "smile", 2.0f * base });
+				if (r->stage >= kPartner && !r->heartbroken) c.push_back({ a, "life", 3.0f * base });   // everyday words, wishes
+				if (r->stage >= kFriend) c.push_back({ a, "hug", 3.0f * base });
+				if (r->stage >= kSmitten || r->affair) {
+					const int pers = GetTraits(a).pers;
+					c.push_back({ a, "hands", 1.6f * base * (pers == kShy ? 2.0f : pers == kRomantic ? 1.4f : 1.0f) });
+					c.push_back({ a, "embrace", 1.8f * base * (pers == kDevoted || pers == kRomantic ? 1.6f : 1.0f) });
+					if (r->stage >= kPartner && pers != kProud && pers != kShy && UI::FreeRoom(a) >= 90.0f)   // no room: she doesn't ask
+						c.push_back({ a, "carry", 0.9f * base * (pers == kPlayful || pers == kBold ? 1.6f : 1.0f) });
+					if (pers == kShy && now - flowerAt[a->GetFormID()] > 2.0) c.push_back({ a, "flower", 1.0f * base });
+				}
+				if (interested && r->stage >= Cfg("minStageKiss")) c.push_back({ a, "kiss", (3.0f + r->desire / 25.0f) * base });
+				if (Cfg("initGifts") && r->stage >= kPartner && now - r->lastNpcGift > 1.5) c.push_back({ a, "gift", 1.2f * base });
+				if (Cfg("initSex") && r->initSexAllowed && interested && r->stage >= Cfg("minStageSex") && r->desire >= 55)
+					c.push_back({ a, "sex", (r->desire - 45.0f) / 12.0f * (night ? 2.0f : 0.7f) * (interior ? 1.4f : 1.0f) * base });
+				{
+					// the bold ones do not ask with words: she undresses in front of you and waits
+					const int pers = GetTraits(a).pers;
+					const bool forward = pers == kBold || pers == kPassionate || pers == kPlayful;
+					if (forward && Cfg("initSex") && r->initSexAllowed && interested && r->desire >= 60 && r->stage >= kSmitten && (interior || night) && now - r->lastRejected > 1.0)
+						c.push_back({ a, "strip", (r->desire - 50.0f) / 20.0f * (pers == kBold ? 1.5f : 0.7f) * (night ? 1.6f : 1.0f) * base });
+				}
+				if (Cfg("affairs") && interested && r->stage >= kSmitten && !g_rdv.active && now >= r->blockedUntil && hour >= 11 && hour < 19 && now - r->lastRejected > 1.0)
+					c.push_back({ a, "date_invite", 0.5f * base });
+			}
+			if (c.empty()) return false;
+			for (auto& x : c) x.w *= GetLegendeMod(x.a).initiative;   // reputation (Legende): some seek you out more, some less
+			float sum = 0;
+			for (auto& x : c) sum += x.w;
+			float roll = Rand01() * sum;
+			for (auto& x : c) {
+				roll -= x.w;
+				if (roll > 0) continue;
+				if (std::string_view(x.act) == "touch") {
+					Rel& r = GetRel(x.a);
+					r.lastInit = now;
+					realCooldown[x.a->GetFormID()] = RealNow() + 150.0;
+					static const std::vector<const char*> pool = {
+						"{n} brushes {his} hand along your back as {he} passes.", "{n} fixes the collar of your armor - a little too carefully.",
+						"{n} stands a little closer to you than needed.", "{n}'s fingers touch yours for a moment. Neither of you says a word.",
+						"{n} laughs at your joke - longer than it deserved.", "{n} hums quietly to {himself} while watching you." };
+					Narrate(Pick(pool), x.a, 1);
+					Face(x.a, "blush", 5);
+					SendEvent("HB_Initiative", "touch", 0, x.a);
+					return true;
+				}
+				if (std::string_view(x.act) == "flower") {
+					Rel& r = GetRel(x.a);
+					r.lastInit = now;
+					flowerAt[x.a->GetFormID()] = now;
+					realCooldown[x.a->GetFormID()] = RealNow() + 150.0;
+					static const std::vector<const char*> pool = {
+						"You find a red rose tucked into your pack. When you look up, {n} quickly looks away.",
+						"A red rose lies on your pack. {n} is suddenly very busy with something else.",
+						"Someone left you a red rose. {n}'s cheeks are the same color." };
+					Narrate(Pick(pool), x.a, 1);
+					Face(x.a, "blush", 6);
+					AddSpark(x.a, r, 0.5f);
+					SendEvent("HB_Initiative", "flower", 0, x.a);
+					return true;
+				}
+				if (std::string_view(x.act) == "life") {
+					Rel& r = GetRel(x.a);
+					if (!BondMoment(x.a, r)) return false;
+					r.lastInit = now;
+					realCooldown[x.a->GetFormID()] = RealNow() + 150.0;
+					return true;
+				}
+				if (std::string_view(x.act) == "smile") {
+					// a look across the room - no walking, no prompt
+					Rel& r = GetRel(x.a);
+					r.lastInit = now;
+					realCooldown[x.a->GetFormID()] = RealNow() + 120.0;
+					static const std::vector<const char*> pool = {
+						"{n} gives you a loving smile.", "{n} glances over at you and blushes a little.", "{n} winks at you.",
+						"You catch {n} gazing at you." };
+					Narrate(Pick(pool), x.a, 1);
+					Face(x.a, "love", 5);
+					SendEvent("HB_Initiative", "glance", 0, x.a);
+					return true;
+				}
+				Fire(x.act, x.a);
+				return true;
+			}
+			return false;
+		}
+
+		double fearNoted = -99.0;
+
+		bool Admirers()
+		{
+			const double now = Now();
+			const float hour = Hour();
+			std::vector<RE::Actor*> c;
+			const float minA = static_cast<float>(Cfg("admirerMin"));
+			for (auto a : NearbyActors(1500.0f)) {
+				if (!ActorFree(a) || a->IsPlayerTeammate()) continue;
+				Rel* r = FindRel(a->GetFormID());
+				if (r && (r->movedOn || r->heartbroken || r->stage >= kSmitten || now - r->lastAdmire < 1.0 || now < r->blockedUntil || now - r->lastRejected < 2.0)) continue;
+				if (auto it = realCooldown.find(a->GetFormID()); it != realCooldown.end() && it->second > RealNow()) continue;
+				// the shy and the gentle keep their distance from someone who looks this dangerous
+				if (r == nullptr || r->stage < kAcquaint) {
+					const float m = Menace();
+					if (m >= 35.0f && MenaceTaste(GetTraits(a).pers) < -0.1f) {
+						if (Rand01() < 0.15f && now - fearNoted > 0.1) {
+							fearNoted = now;
+							static const std::vector<const char*> pool = { "{n} quickly steps out of your way.", "{n} eyes you warily and keeps {his} distance.", "{n} flinches as you pass." };
+							Narrate(Pick(pool), a, 0);
+							Face(a, "puzzled", 4);
+						}
+						continue;
+					}
+				}
+				if (Attraction(a) < minA + Rand01() * 15.0f) continue;
+				if (Rand01() > GetLegendeMod(a).initiative) continue;   // a bad reputation (Legende) keeps some admirers away
+				c.push_back(a);
+			}
+			if (c.empty()) return false;
+			auto a = c[static_cast<size_t>(Rand01() * c.size()) % c.size()];
+			const float attr = Attraction(a);
+			const auto t = GetTraits(a);
+			Rel& r = GetRel(a);
+			r.lastAdmire = now;
+			// a stranger only speaks up after seeing you on several occasions, over more than a day - and never while you are half naked
+			if (now - r.lastSighting > 0.2) { ++r.sightings; r.lastSighting = now; }
+			const bool knows = r.sightings >= 3 && now - r.firstMet >= 1.0;
+			const bool dressed = P()->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody) != nullptr;
+			const float roll = Rand01();
+			const bool evening = hour >= 17.0f || hour < 2.0f;
+			spdlog::info("admirer {}: attraction {:.0f}, seen {} times, known {:.1f} days, dressed {}", Name(a), attr, r.sightings, now - r.firstMet, dressed);
+			if (!dressed) {
+				realCooldown[a->GetFormID()] = RealNow() + 300.0;
+				static const std::vector<const char*> pool = { "{n} stares at you, then hastily looks elsewhere.", "{n} raises an eyebrow at your lack of clothes.", "{n} blushes and turns away." };
+				Narrate(Pick(pool), a, 0);
+				Face(a, "puzzled", 4);
+				return true;
+			}
+			if (knows && Cfg("affairs") && !g_rdv.active && attr >= 70 && t.libido >= 55 && evening && roll < 0.18f) {
+				Fire("proposition", a);
+			} else if (knows && !r.admirerDone && roll < 0.55f) {
+				Fire("admire_approach", a);
+			} else {
+				realCooldown[a->GetFormID()] = RealNow() + 300.0;
+				static const std::vector<const char*> pool = {
+					"{n} gives you a long, lingering look.", "{n} smiles at you, then quickly looks away.",
+					"You notice {n} watching you go.", "{n} shyly brushes back {his} hair as {he} sees you." };
+				Narrate(Pick(pool), a, 0);
+				Face(a, t.pers == kShy ? "blush" : "smile", 5);
+				SendEvent("HB_Initiative", "glance", 0, a);
+				r.desire = std::min(100.0f, r.desire + 2.0f);
+			}
+			return true;
+		}
+	}
+
+	namespace
+	{
+		double lastTogether = -1.0;
+		bool wasInCombat = false;
+		float minHealth = 1.0f;
+		std::vector<RE::FormID> combatMates;
+	}
+
+	// companions grow closer by spending time together and by surviving danger side by side
+	void TogetherAndDanger(double now)
+	{
+		auto p = P();
+		const double dtHours = lastTogether < 0 ? 0.0 : std::clamp((now - lastTogether) * 24.0, 0.0, 2.0);
+		lastTogether = now;
+		if (dtHours > 0) {
+			for (auto a : NearbyActors(2500.0f)) {
+				if (!a->IsPlayerTeammate()) continue;
+				Rel& r = GetRel(a);
+				const float h = static_cast<float>(dtHours);
+				r.together += h;
+				AddSpark(a, r, h * 0.05f);
+				r.aff = std::min(100.0f, r.aff + h * 0.35f * (1.0f - r.aff / 130.0f));
+				r.trust = std::min(100.0f, r.trust + h * 0.15f);
+				if (InterestAllowed(a) && r.aff >= 35 && !r.heartbroken && !r.movedOn && !r.friendzoned)
+					r.desire = std::min(100.0f, r.desire + h * 0.25f * (0.5f + GetTraits(a).libido / 100.0f));
+				UpdateStage(a, r);
+			}
+		}
+		const bool combat = p->IsInCombat();
+		auto av = p->AsActorValueOwner();
+		const float hp = av ? av->GetActorValue(RE::ActorValue::kHealth) / std::max(1.0f, av->GetPermanentActorValue(RE::ActorValue::kHealth)) : 1.0f;
+		if (combat) {
+			if (!wasInCombat) { minHealth = 1.0f; combatMates.clear(); }
+			minHealth = std::min(minHealth, hp);
+			for (auto a : NearbyActors(2500.0f))
+				if (a->IsPlayerTeammate() && a->IsInCombat() && std::ranges::find(combatMates, a->GetFormID()) == combatMates.end()) combatMates.push_back(a->GetFormID());
+		} else if (wasInCombat) {
+			for (auto id : combatMates)
+				if (Rel* r = FindRel(id)) { r->trust = std::min(100.0f, r->trust + 2.0f); r->aff = std::min(100.0f, r->aff + 1.0f); if (auto ca = RE::TESForm::LookupByID<RE::Actor>(id)) AddSpark(ca, *r, 1.0f); }
+			if (minHealth < 0.35f && !busy) {
+				RE::Actor* best = nullptr;
+				float bestAff = 39.0f;
+				for (auto a : NearbyActors(2500.0f)) {
+					Rel* r = FindRel(a->GetFormID());
+					if (!r || r->heartbroken || now - r->lastWorry < 0.5 || r->aff <= bestAff || !ActorFree(a)) continue;
+					best = a; bestAff = r->aff;
+				}
+				if (best) { GetRel(best).lastWorry = now; Fire("worry", best); }
+			}
+		}
+		wasInCombat = combat;
+
+		// partners notice when you have not washed in a long time (or when you come back from a bath)
+		static double lastDirtNote = -99.0;
+		static int lastTier = -1;
+		const int tier = DirtTier(p);
+		if (!combat && !busy && now - lastDirtNote > 0.6 && (tier >= 3 || (tier == 0 && lastTier >= 3))) {
+			for (auto a : NearbyActors(900.0f)) {
+				Rel* r = FindRel(a->GetFormID());
+				if (!r || r->stage < kSmitten || !ActorFree(a)) continue;
+				lastDirtNote = now;
+				if (tier == 0) {
+					static const std::vector<const char*> fresh = { "{n} leans in and breathes you in. \"Now THAT is how you should smell.\"",
+						"{n} runs a hand through your clean hair and smiles." };
+					Narrate(Pick(fresh), a, 1);
+					Face(a, "love", 5);
+					r->desire = std::min(100.0f, r->desire + 3.0f);
+				} else {
+					static const std::vector<const char*> dirty = { "{n} wrinkles {his} nose. \"Gods, when did you last see a bath?\"",
+						"{n} keeps a little distance. \"Wash first. Then we'll talk.\"",
+						"{n} picks something out of your hair. \"Is that... no. Don't tell me.\"" };
+					Narrate(Pick(dirty), a, 2);
+					Face(a, "disgust", 4);
+				}
+				break;
+			}
+		}
+		lastTier = tier;
+	}
+
+	void SetBusy(bool b)
+	{
+		busy = b;
+		busySince = RealNow();
+		// Heartbound is done with whoever it held: give her back to her own AI (Papyrus still keeps her during a scene)
+		if (!b && !UI::inScene && !UI::PromptOpen())
+			if (const auto hid = g_holdId.load())
+				if (auto h = RE::TESForm::LookupByID<RE::Actor>(hid)) SendEvent("HB_Initiative", "hold_done", 0.0f, h);
+	}
+
+	namespace
+	{
+		// one look around per pass: every NearbyActors() inside the tick filters this list instead of walking all loaded actors again
+		struct Seen { RE::Actor* a; float d; };
+		std::vector<Seen> g_snap;
+		bool g_snapOn = false;
+		std::thread::id g_snapThread;
+		constexpr float kSnapRadius = 4000.0f;
+
+		void ScanActors(std::vector<Seen>& out, float radius)
+		{
+			out.clear();
+			auto pl = RE::ProcessLists::GetSingleton();
+			auto p = P();
+			if (!pl || !p) return;
+			const auto pp = p->GetPosition();
+			for (auto& h : pl->highActorHandles) {
+				auto ap = h.get();
+				auto a = ap.get();
+				if (!a || !a->Is3DLoaded()) continue;
+				const float d = a->GetPosition().GetDistance(pp);
+				if (d > radius || !IsRomanceable(a)) continue;   // distance first: it is the cheap test
+				out.push_back({ a, d });
+			}
+		}
+
+		struct Snapshot
+		{
+			Snapshot() { ScanActors(g_snap, kSnapRadius); g_snapThread = std::this_thread::get_id(); g_snapOn = true; }
+			~Snapshot() { g_snapOn = false; g_snap.clear(); }
+		};
+	}
+
+	std::vector<RE::Actor*> NearbyActors(float radius)
+	{
+		std::vector<RE::Actor*> out;
+		if (g_snapOn && radius <= kSnapRadius && std::this_thread::get_id() == g_snapThread) {
+			for (auto& x : g_snap)
+				if (x.d <= radius) out.push_back(x.a);
+			return out;
+		}
+		std::vector<Seen> tmp;
+		ScanActors(tmp, radius);
+		out.reserve(tmp.size());
+		for (auto& x : tmp) out.push_back(x.a);
+		return out;
+	}
+
+	std::vector<RE::Actor*> BedPartners()
+	{
+		std::vector<RE::Actor*> out;
+		const int minStage = Cfg("bedMinStage");
+		for (auto a : NearbyActors(3500.0f)) {
+			Rel* r = FindRel(a->GetFormID());
+			if (!r || !(r->stage >= minStage || r->affair) || !ActorFree(a)) continue;
+			if (a->GetParentCell() != P()->GetParentCell() && P()->GetParentCell() && P()->GetParentCell()->IsInteriorCell()) continue;
+			out.push_back(a);
+		}
+		std::ranges::sort(out, [](RE::Actor* x, RE::Actor* y) { return FindRel(x->GetFormID())->aff > FindRel(y->GetFormID())->aff; });
+		return out;
+	}
+
+	// Fable: walk past people and they react to how you look - a heart if they like what they see,
+	// a frown if you put them off, a shiver if you frighten them. Once in a while per person, never in a crowd of symbols.
+	void PassBy(RE::PlayerCharacter* p)
+	{
+		if (!p || !Cfg("emotes") || busy) return;
+		auto ui = RE::UI::GetSingleton();
+		if (!ui || ui->GameIsPaused()) return;
+		static std::unordered_map<RE::FormID, double> seen;   // real seconds
+		static double lastAny = 0;
+		const double t = RealNow();
+		if (t - lastAny < 2.5) return;
+		for (auto a : NearbyActors(260.0f)) {
+			if (!a || a->IsDead() || a->IsInCombat() || !a->Is3DLoaded() || !IsRomanceable(a) || a->IsPlayerTeammate()) continue;
+			if (a->GetPosition().GetDistance(p->GetPosition()) > 230.0f) continue;
+			double& last = seen[a->GetFormID()];
+			if (t - last < 240.0) continue;
+			last = t;
+			const Rel* r = FindRel(a->GetFormID());
+			if (r && r->stage >= kPartner) continue;   // your partner shows it in other ways
+			const float fear = MenaceEffect(a, r);
+			const float style = StyleEffect(a, r);
+			const float att = Attraction(a);
+			const char* sym = nullptr;
+			if (fear <= -5.0f || (r && r->fear >= 20.0f)) sym = "fear";
+			else if (att >= 72.0f) sym = "hearts";
+			else if (att >= 58.0f) sym = "heart";
+			else if (style <= -4.0f || (InterestAllowed(a) && att <= 12.0f)) sym = "disgust";   // she really dislikes what she sees
+			if (!sym || (std::rand() % 100) >= 70) continue;
+			spdlog::info("pass-by: {} {} (attraction {:.0f}, style {:.1f}, fear {:.1f})", Name(a), sym, att, style, fear);
+			UI::EmoteSym(a, sym);
+			lastAny = t;
+			return;   // one at a time
+		}
+	}
+
+	void TickBody();
+	// for the hitch run: Heartbound's whole once-a-second pass runs on the game's main thread - any pass over 1 ms is logged
+	void Tick()
+	{
+		// paused (inventory, map, console, MCM): nothing in the world moves, so there is nothing to look at
+		if (auto ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) { pending = false; return; }
+		const auto t0 = std::chrono::steady_clock::now();
+		{
+			Snapshot snap;
+			TickBody();
+		}
+		const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+		static long long worst = 0;
+		if (us > 1000) spdlog::warn("tick: Heartbound's pass took {:.2f} ms (main thread)", us / 1000.0);
+		if (us > worst) { worst = us; if (worst > 300) spdlog::info("tick: slowest pass so far {:.2f} ms", worst / 1000.0); }
+	}
+	void TickBody()
+	{
+		pending = false;
+		auto p = P();
+		if (!p || !p->Is3DLoaded()) return;
+		std::scoped_lock l(Lock());
+		const double now = Now();
+		DailyUpkeep();
+		LegendeTick();
+		LifeTick(p);   // before 'last seen' is refreshed: how long you were away matters for her greeting
+		PassBy(p);
+		// who is around: remember, detect vanilla weddings
+		static auto married = RE::TESForm::LookupByID<RE::TESFaction>(0xC6472);
+		for (auto a : NearbyActors(3000.0f)) {
+			SpecialSpells(a);
+			Rel* r = FindRel(a->GetFormID());
+			if (!r) continue;
+			r->lastSeen = now;
+			SpecialSync(a, *r);
+			if (married && r->stage < kMarried && a->IsInFaction(married)) {
+				r->stage = kMarried;
+				Toast(Fill("♥ You are married. {n} is yours now.", a), 4);
+			}
+			// Skyrim's own relationship rank follows the bond (friend 1, in love 2, partner 3, engaged/married 4 = lover)
+			{
+				int rank = r->stage >= kEngaged ? 4 : r->stage >= kPartner ? 3 : r->stage >= kSmitten ? 2 : r->stage >= kFriend ? 1 : 0;
+				int down = 0;
+				if (r->movedOn || (r->heartbroken && r->stage < kPartner)) { rank = std::min(rank, 1); down = 1; }
+				const int code = rank * 2 + down;
+				if (auto it = sentRank.find(a->GetFormID()); it == sentRank.end() || it->second != code) {
+					sentRank[a->GetFormID()] = code;
+					SendEvent("HB_Initiative", "rank", static_cast<float>(code), a);
+				}
+			}
+		}
+		TogetherAndDanger(now);
+		MeetingTick();
+		// whoever lives with you greets you when you come home - she comes over first
+		if (!busy)
+			for (auto a : NearbyActors(3000.0f))
+				if (Rel* r = FindRel(a->GetFormID()); r && r->greetPending && !a->IsInCombat()) { BondMoment(a, *r); break; }
+		if (auto g = MeetingGuide(); g != lastGuide) { lastGuide = g; UI::SetGuide(g); }
+
+		if (busy) {
+			if (RealNow() - busySince > 150.0) { spdlog::info("busy timeout - released"); busy = false; }
+			return;
+		}
+		const double rn = RealNow();
+		if (nextPartner == 0) { nextPartner = rn + 40.0; nextAdmirer = rn + 60.0; }
+
+		// lying down in a bed (Go To Bed) or sitting: let Papyrus decide whether a partner comes along
+		if (auto st = p->AsActorState(); st && st->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
+			auto fh = p->GetOccupiedFurniture();
+			auto f = fh.get();
+			if (f && f->GetFormID() != lastFurniture && (st->GetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSitting || st->GetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSleeping)) {
+				lastFurniture = f->GetFormID();
+				if (Cfg("bed") && MenusClear() && !p->IsInCombat()) {
+					SetBusy(true);
+					SendEvent("HB_Initiative", "furniture", 0, f.get());
+				}
+			}
+			return;
+		}
+		lastFurniture = 0;
+
+		if (!PlayerFree(false)) return;
+		SpecialTick(now);
+		if (UI::PromptOpen()) return;
+		if (Cfg("initiative") && rn >= nextPartner) {
+			nextPartner = rn + FreqSeconds() * (0.7 + Rand01() * 0.6);
+			if (PartnerInitiative()) return;
+		}
+		const int adm = Cfg("admirers");
+		if (adm > 0 && rn >= nextAdmirer) {
+			nextAdmirer = rn + (adm == 1 ? 520.0 : adm == 3 ? 140.0 : 280.0) * (0.7 + Rand01() * 0.6);
+			Admirers();
+		}
+	}
+
+	void Start()
+	{
+		std::thread([] {
+			for (;;) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+				if (pending.exchange(true)) continue;
+				if (auto t = SKSE::GetTaskInterface()) t->AddTask([] { Tick(); });
+				else pending = false;
+			}
+		}).detach();
+	}
+}
