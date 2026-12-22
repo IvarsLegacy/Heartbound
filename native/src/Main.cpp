@@ -545,17 +545,21 @@ namespace
 	}
 }
 
-extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const SKSE::QueryInterface* skse, SKSE::PluginInfo* info)
-{
-	info->infoVersion = SKSE::PluginInfo::kVersion;
-	info->name = "HerzensbandCore";
-	info->version = 1;
-	return !skse->IsEditor() && skse->RuntimeVersion() == REL::Version(1, 5, 97, 0);
-}
+using namespace std::literals;
+// one DLL for SE 1.5.97 and AE 1.6.x: all game addresses come from the Address Library (no fixed offsets),
+// version-dependent structs go through CommonLibSSE-NG's runtime accessors. VR is not supported (Prisma UI/OStim).
+SKSEPluginInfo(
+	.Version = { 1, 0, 0, 0 },
+	.Name = "HerzensbandCore"sv,
+	.Author = "LencevioX"sv,
+	.SupportEmail = ""sv,
+	.StructCompatibility = SKSE::StructCompatibility::Independent,
+	.RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary
+)
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface* skse)
 {
-	if (skse->IsEditor() || skse->RuntimeVersion() != REL::Version(1, 5, 97, 0)) return false;
+	if (skse->IsEditor() || REL::Module::IsVR()) return false;
 	SKSE::Init(skse);
 	if (auto l = spdlog::default_logger()) { l->set_level(spdlog::level::info); l->flush_on(spdlog::level::info); }
 	auto serial = SKSE::GetSerializationInterface();
@@ -565,6 +569,6 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface*
 	serial->SetRevertCallback(OnRevert);
 	SKSE::GetPapyrusInterface()->Register(Register);
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
-	spdlog::info("Herzensband {} loaded", kVersion);
+	spdlog::info("Herzensband {} loaded (game {})", kVersion, REL::Module::get().version().string());
 	return true;
 }

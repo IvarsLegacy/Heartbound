@@ -1,6 +1,6 @@
 # Heartbound - Relationships for OStim Standalone
 
-Source code of **Heartbound**, a Fable-style relationship system for Skyrim Special Edition 1.5.97 and OStim Standalone.
+Source code of **Heartbound**, a Fable-style relationship system for Skyrim SE 1.5.97 and AE 1.6.x (one DLL for both) and OStim Standalone.
 
 Copyright (C) 2026 LencevioX. Released under the GNU General Public License v3.0 (see `LICENSE`).
 The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) (GPL-3.0).
