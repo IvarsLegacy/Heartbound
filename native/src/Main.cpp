@@ -598,6 +598,7 @@ namespace
 	}
 }
 
+#ifndef HB_BUILD17  // the Skyrim 1.7 beta build (native/build17) gets this from the library's plugin rule
 using namespace std::literals;
 // one DLL for SE 1.5.97 and AE 1.6.x: all game addresses come from the Address Library (no fixed offsets),
 // version-dependent structs go through CommonLibSSE-NG's runtime accessors. VR is not supported (Prisma UI/OStim).
@@ -609,6 +610,7 @@ SKSEPluginInfo(
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
 	.RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary
 )
+#endif
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface* skse)
 {
