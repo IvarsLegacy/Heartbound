@@ -301,6 +301,8 @@ namespace HB::UI
 			items.push_back({ "nav", "nav:scenes", "Choose scenes", "Pick which OStim scenes play for a kiss, a hug, a dance, cuddling …" });
 			items.push_back({ "header", "", "ORomance" });
 			items.push_back({ "action", "act:import", "Import values from ORomance", "Takes over affection and partners from ORomance (Plus)." });
+			items.push_back({ "header", "", "Remove Heartbound" });
+			items.push_back({ "danger", "confirm:uninstall", "Prepare to uninstall", "Releases everyone who lives with you or follows you, cancels dates and switches Heartbound off in this save. Then save, quit and remove the mod." });
 			return "{\"type\":\"title\",\"title\":\"Settings\",\"subtitle\":\"Apply to all saves\"}";
 		}
 
@@ -479,6 +481,9 @@ namespace HB::UI
 					"Partners sometimes come by just to say \"I love you\" - one button, nothing to decide.",
 					"During an OStim scene, the menu key toggles between free camera and first person (POV).",
 					"The full guide is on the Nexus page of Heartbound." } },
+				{ "Removing Heartbound", {
+					"Settings → “Prepare to uninstall”: everyone who lives with you or follows you goes back to their own life, dates are cancelled and Heartbound switches off in this save.",
+					"Then save to a new save, quit, remove the mod and load that save. Changed your mind? Open Heartbound and switch it back on." } },
 			};
 			for (const auto& sec : sections) {
 				items.push_back({ "header", "", sec.title });
@@ -492,7 +497,13 @@ namespace HB::UI
 			std::vector<Item> items;
 			std::string card;
 			RE::Actor* a = person ? RE::TESForm::LookupByID<RE::Actor>(person) : nullptr;
-			if (page == "main") card = PageMain(items);
+			if (HBOff()) {   // (1.1) prepared for removal: only the way back
+				page = "main";
+				card = "{\"type\":\"title\",\"title\":\"Heartbound is switched off\",\"subtitle\":\"Prepared for removal in this save\"}";
+				items.push_back({ "info", "", "Save to a new save, quit the game, remove Heartbound and load that save. Changed your mind? Switch it back on." });
+				items.push_back({ "action", "do:reenable", "Switch Heartbound back on" });
+			}
+			else if (page == "main") card = PageMain(items);
 			else if (page == "people") card = PagePeople(items);
 			else if (page == "gestures") card = PageGestures(items);
 			else if (page == "settings") card = PageSettings(items);
@@ -504,6 +515,11 @@ namespace HB::UI
 			else if (page == "person" && a) card = PagePerson(items, a);
 			else if (page == "talk" && a) card = PageTalk(items, a);
 			else if (page.starts_with("talk:") && a) card = PageTalk(items, a, page.substr(5));
+			else if (page == "confirm_uninstall") {
+				card = "{\"type\":\"title\",\"title\":\"Prepare to uninstall?\",\"subtitle\":\"Heartbound stops in this save. Your relationships stay stored - if you switch it back on, they are still there.\"}";
+				items.push_back({ "danger", "do:uninstall", "Yes, switch Heartbound off" });
+				items.push_back({ "nav", "back", "No, go back" });
+			}
 			else if (page == "confirm") {
 				card = "{\"type\":\"title\",\"title\":\"Are you sure?\",\"subtitle\":" + Q(a ? Fill("{n} will lose every memory of you.", a) : "") + "}";
 				items.push_back({ "danger", "do:reset", "Yes, forget" });
@@ -700,6 +716,12 @@ namespace HB::UI
 					return;
 				}
 				if (c == "confirm:reset") { Go("confirm"); return; }
+				if (c == "confirm:uninstall") { Go("confirm_uninstall"); return; }
+				if (c == "do:uninstall" || c == "do:reenable") {
+					SKSE::GetTaskInterface()->AddUITask([] { DoClose(); });
+					SendEvent("HB_Action", c == "do:uninstall" ? "uninstall" : "reenable", 0, nullptr);
+					return;
+				}
 				if (c == "do:reset" && a) {
 					Rel& r = GetRel(a);
 					r = Rel{};

@@ -68,6 +68,10 @@ Function TalkNow(Actor akActor) Global Native
 int[] Function LifeInfo(Actor akActor) Global Native
 ; workplaces - other mods can offer your partner a job: from..to hours their package runs, then she comes home
 Package Function WorkPackage(Actor akActor) Global Native
+; (1.1) "Prepare to uninstall": switches Heartbound off in this save (saved), and back on
+Function SetOff(bool abOff) Global Native
+bool Function IsOff() Global Native
+Actor[] Function KnownActors() Global Native
 ObjectReference Function LifeSpot(Actor akActor, int aiWhich) Global Native
 ObjectReference Function LifeNextBed(Actor akActor) Global Native
 bool Function SnapToNavmesh(Actor akActor) Global Native

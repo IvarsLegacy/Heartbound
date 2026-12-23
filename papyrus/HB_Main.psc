@@ -15,6 +15,9 @@ string ourKind = ""
 int watchThread = -1
 
 Event OnUpdate()
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	if watchThread >= 0 && watchThread == ourThread && OThread.IsRunning(watchThread)
 		HB_Core.TestReport("scene watchdog: ending thread " + watchThread)
 		OThread.Stop(watchThread)
@@ -135,6 +138,13 @@ Event OnHBAction(string asEvent, string asAction, float afNum, Form akSender)
 	elseif asAction == "import"
 		ImportORomance(true)
 		return
+	elseif asAction == "uninstall"
+		Uninstall()
+		return
+	elseif asAction == "reenable"
+		HB_Core.SetOff(false)
+		Debug.MessageBox("Heartbound is switched on again.")
+		return
 	elseif StringUtil.Find(asAction, "gesture_") == 0
 		DoGesture(StringUtil.Substring(asAction, 8))
 		return
@@ -196,6 +206,9 @@ EndEvent
 
 ; ------------------------------------------------------------------ NPC initiative
 Event OnHBInit(string asEvent, string asAction, float afNum, Form akSender)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	Actor npc = akSender as Actor
 	if asAction == "hold_clear"   ; after loading: nobody stays held from an old save
 		Quest cq = Game.GetFormFromFile(0x81A, "Herzensband.esp") as Quest
@@ -555,6 +568,9 @@ Function Redress(Actor npc)
 EndFunction
 
 Event OnHBPrompt(string asEvent, string asArg, float afNum, Form akSender)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	int p = StringUtil.Find(asArg, ":")
 	if p < 0
 		return
@@ -707,6 +723,9 @@ float walkDist
 bool walking
 
 Event OnHBWalk(string asEvent, string asArg, float afNum, Form akSender)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	Actor npc = walkNpc
 	ObjectReference target = walkTarget
 	int calls = 0
@@ -948,6 +967,9 @@ EndFunction
 
 ; ------------------------------------------------------------------ faces
 Event OnHBFace(string asEvent, string asMood, float afSecs, Form akSender)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	Actor a = akSender as Actor
 	if !a || a == player || !a.Is3DLoaded() || OActor.IsInOStim(a)
 		return
@@ -994,6 +1016,9 @@ Event OnHBFace(string asEvent, string asMood, float afSecs, Form akSender)
 EndEvent
 
 Event OnHBNotify(string asEvent, string asText, float afNum, Form akSender)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	Debug.Notification(asText)
 EndEvent
 
@@ -1374,6 +1399,9 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 EndFunction
 
 Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	if afThread as int != 0
 		return
 	endif
@@ -1409,6 +1437,9 @@ Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
 EndEvent
 
 Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	if afThread as int != 0
 		return
 	endif
@@ -1742,6 +1773,9 @@ Function SleepTogether(Actor npc, bool untilMorning)
 EndFunction
 
 Event OnSleepStop(bool abInterrupted)
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
 	; normal sleep (wait menu in bed with Go To Bed): a partner close by makes it a night together
 	if abInterrupted || player.GetSitState() == 0
 		return
@@ -2051,6 +2085,65 @@ Function LeaveFollower(Actor npc)
 	endif
 	npc.SetActorValue("WaitingForPlayer", 0)
 	npc.EvaluatePackage()
+EndFunction
+
+; ------------------------------------------------------------------ (1.1) prepare to uninstall
+; Takes back everything Heartbound put into the world: its AI packages, the "follow me" faction, the quests that hold
+; dates, residents and people walking up to you. Relationship values stay in the save but are never used again.
+Function Uninstall()
+	if OActor.IsInOStim(player)
+		Debug.MessageBox("Finish the scene first, then prepare Heartbound for removal.")
+		return
+	endif
+	HB_Core.SetOff(true)
+	RestoreOStim()   ; OStim's own settings exactly as you had them
+	if holdNpc
+		ReleaseHold(holdNpc, "uninstall")
+	endif
+	Package come = Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package
+	Package still = Game.GetFormFromFile(0x961, "Herzensband.esp") as Package
+	if come
+		ActorUtil.RemoveAllPackageOverride(come)
+	endif
+	if still
+		ActorUtil.RemoveAllPackageOverride(still)
+	endif
+	Faction fol = Game.GetFormFromFile(0x901, "Herzensband.esp") as Faction
+	Actor[] who = HB_Core.KnownActors()
+	int i = 0
+	while i < who.Length
+		Actor a = who[i]
+		if a
+			Package work = HB_Core.WorkPackage(a)
+			if work
+				ActorUtil.RemovePackageOverride(a, work)
+			endif
+			if fol && a.IsInFaction(fol)
+				a.RemoveFromFaction(fol)
+			endif
+			a.ClearLookAt()
+			a.EvaluatePackage()
+		endif
+		i += 1
+	endwhile
+	if giftAlias
+		giftAlias.Clear()
+	endif
+	int[] qs = new int[3]
+	qs[0] = 0x801
+	qs[1] = 0x81A
+	qs[2] = 0x900
+	i = 0
+	while i < qs.Length
+		Quest q = Game.GetFormFromFile(qs[i], "Herzensband.esp") as Quest
+		if q && q.IsRunning()
+			q.Stop()
+		endif
+		i += 1
+	endwhile
+	HB_Core.SetBusy(false)
+	HB_Core.TestReport("uninstall: " + who.Length + " people released")
+	Debug.MessageBox("Heartbound is now switched off in this game.\n\nSave to a NEW save, quit, remove Heartbound and load that save.\n\nChanged your mind? Open Heartbound and switch it back on.")
 EndFunction
 
 ; ------------------------------------------------------------------ dinner date at the inn

@@ -572,6 +572,7 @@ namespace HB::AI
 	void TickBody()
 	{
 		pending = false;
+		if (HBOff()) return;   // (1.1) prepared for removal: nothing happens any more
 		auto p = P();
 		if (!p || !p->Is3DLoaded()) return;
 		std::scoped_lock l(Lock());

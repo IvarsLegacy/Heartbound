@@ -10,6 +10,9 @@ namespace HB
 	{
 		auto src = SKSE::GetModCallbackEventSource();
 		if (!src) return;
+		// (1.1) prepared for removal: nothing goes out any more - not to our scripts, not to Legende or other mods
+		// (only the menu's own "switch back on" still reaches the script)
+		if (HBOff() && std::string_view(name) != "HB_Action") return;
 		const std::string n = name, s = str;
 		auto send = [n, s, num, sender, src] {
 			SKSE::ModCallbackEvent ev{ n.c_str(), s.c_str(), num, sender };
@@ -92,6 +95,9 @@ namespace
 		SetCfg(k, v);
 		spdlog::info("setting {} = {} (MCM)", k, v);
 	}
+	void PSetOff(SFT*, bool off) { HBSetOff(off); }
+	bool PIsOff(SFT*) { return HBOff(); }
+	std::vector<RE::Actor*> PKnownActors(SFT*) { return KnownActors(); }
 	std::vector<RE::Actor*> PGetBedPartners(SFT*)
 	{
 		std::scoped_lock l(Lock());
@@ -465,6 +471,9 @@ namespace
 		vm->RegisterFunction("TalkNow", S, PTalkNow);
 		vm->RegisterFunction("LifeInfo", S, PLifeInfo);
 		vm->RegisterFunction("WorkPackage", S, PWorkPackage);
+		vm->RegisterFunction("SetOff", S, PSetOff);
+		vm->RegisterFunction("IsOff", S, PIsOff);
+		vm->RegisterFunction("KnownActors", S, PKnownActors);
 		vm->RegisterFunction("LifeSpot", S, PLifeSpot);
 		vm->RegisterFunction("SnapToNavmesh", S, PSnapToNavmesh);
 		vm->RegisterFunction("VomitSpray", S, PVomitSpray);

@@ -172,7 +172,7 @@ namespace HB
 
 	void LegendeAct(const char* act, float amount, RE::Actor* about)
 	{
-		if (!act) return;
+		if (!act || HBOff()) return;   // (1.1) prepared for removal: Legende hears nothing new from Heartbound
 		const std::uint32_t id = about ? about->GetFormID() : 0;
 		std::uint32_t deed = 0;
 		if (L().recordAbout) deed = L().recordAbout(act, amount, id);

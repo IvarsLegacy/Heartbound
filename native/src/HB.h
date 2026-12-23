@@ -264,6 +264,10 @@ namespace HB
 	float Hour();        // 0..24
 	int Today();
 	Traits GetTraits(RE::Actor* a);
+	// (1.1) "Prepare to uninstall": Heartbound stands still in this save (saved) until switched back on
+	bool HBOff();
+	void HBSetOff(bool off);
+	std::vector<RE::Actor*> KnownActors();
 
 	// famous women with fixed character and their own words
 	struct SpecialProfile

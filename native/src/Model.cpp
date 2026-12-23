@@ -272,6 +272,28 @@ namespace HB
 		bool Legacy(RE::FormID id) { std::scoped_lock l(g_legacyLock); return g_legacy.contains(id); }
 	}
 
+	namespace { std::atomic<bool> g_off{ false }; }
+	bool HBOff() { return g_off; }
+	void HBSetOff(bool off)
+	{
+		g_off = off;
+		if (!off) { spdlog::info("uninstall: Heartbound switched back on"); return; }
+		std::scoped_lock l(g_lock);
+		g_rdv = {};   // no date waiting anywhere
+		for (auto& [id, r] : g_rels) {   // nobody lives with you or follows you any more: they go back to their own lives
+			r.lifeState = 0; r.homeSetup = 0; r.resSlot = -1; r.homeCell = 0;
+			r.reunionPending = false; r.confrontPending = false; r.neglected = false;
+		}
+		spdlog::info("uninstall: Heartbound prepared for removal ({} people released)", g_rels.size());
+	}
+	std::vector<RE::Actor*> KnownActors()
+	{
+		std::scoped_lock l(g_lock);
+		std::vector<RE::Actor*> v;
+		for (auto& [id, r] : g_rels) if (auto a = RE::TESForm::LookupByID<RE::Actor>(id)) v.push_back(a);
+		return v;
+	}
+
 	Traits GetTraits(RE::Actor* a)
 	{
 		Traits t;
@@ -1680,7 +1702,7 @@ namespace HB
 	// another mod (Legende) saw her partner betray her - SexLab scenes, or anything Heartbound does not watch itself
 	void AddJealousy(RE::Actor* a, float amount)
 	{
-		if (!a || !Cfg("jealousy") || amount <= 0.0f) return;
+		if (!a || HBOff() || !Cfg("jealousy") || amount <= 0.0f) return;   // (1.1) switched off: other mods (Legende) reach nothing
 		std::scoped_lock l(g_lock);
 		Rel* r = FindRel(a->GetFormID());
 		if (!r || r->stage < kSmitten) return;
@@ -2585,6 +2607,7 @@ namespace HB
 
 	void OnPlayerHit(RE::FormID id)
 	{
+		if (g_off) return;
 		auto a = RE::TESForm::LookupByID<RE::Actor>(id);
 		if (!a) return;
 		std::scoped_lock l(g_lock);
@@ -2764,6 +2787,7 @@ namespace HB
 			s->WriteRecordData(g_imported);
 		}
 		LegendeSaveStories(s);   // (1.1) the rumours each person has already taken to heart
+		if (s->OpenRecord('HBOF', 1)) { const std::uint8_t off = g_off ? 1 : 0; s->WriteRecordData(off); }   // (1.1) prepared for removal
 	}
 
 	void DeserializeAll(SKSE::SerializationInterface* s)
@@ -2771,6 +2795,7 @@ namespace HB
 		std::scoped_lock l(g_lock);
 		g_rels.clear();
 		{ std::scoped_lock ll(g_legacyLock); g_legacy.clear(); }
+		g_off = false;
 		g_rdv = {};
 		g_imported = false;
 		std::uint32_t type, version, length;
@@ -2803,6 +2828,9 @@ namespace HB
 				if (g_rdv.spot && s->ResolveFormID(g_rdv.spot, nid)) g_rdv.spot = nid;
 				if (g_rdv.worldOrCell && s->ResolveFormID(g_rdv.worldOrCell, nid)) g_rdv.worldOrCell = nid;
 				s->ReadRecordData(g_imported);
+			} else if (type == 'HBOF') {
+				std::uint8_t off = 0; s->ReadRecordData(off); g_off = off != 0;
+				if (g_off) spdlog::info("uninstall: this save was prepared for removing Heartbound - it stays switched off");
 			} else if (type == 'HBST') {
 				LegendeLoadStories(s);
 			}
@@ -2816,6 +2844,7 @@ namespace HB
 		std::scoped_lock l(g_lock);
 		g_rels.clear();
 		{ std::scoped_lock ll(g_legacyLock); g_legacy.clear(); }
+		g_off = false;
 		g_rdv = {};
 		g_imported = false;
 	}
