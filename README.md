@@ -2,6 +2,8 @@
 
 Source code of **Heartbound**, a Fable-style relationship system for Skyrim SE 1.5.97 and AE 1.6.x (one DLL for both) and OStim Standalone.
 
+Current version: **1.1.0** (friendship, six new personalities, rumours with Legende, "Prepare to uninstall").
+
 Copyright (C) 2026 LencevioX. Released under the GNU General Public License v3.0 (see `LICENSE`).
 The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) (GPL-3.0).
 
@@ -11,7 +13,7 @@ The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/Comm
 |---|---|
 | `native/` | SKSE plugin `HerzensbandCore.dll` (C++23, CMake, CommonLibSSE-NG) |
 | `papyrus/` | Papyrus sources of `Herzensband.esp` (`HB_*.psc`) |
-| `view/Herzensband/` | Prisma UI pages (menu, prompts, HUD) |
+| `view/Herzensband/` | UI pages for Magelight UI / Prisma UI (menu, prompts, HUD) |
 | `tools/EspBuilder/` | Mutagen-based builder for `Herzensband.esp` |
 
 ## Building the SKSE plugin
