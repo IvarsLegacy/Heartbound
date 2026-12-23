@@ -19,6 +19,7 @@ namespace HB::UI
 		PrismaView menuView = 0, promptView = 0, hudView = 0;
 		bool menuReady = false, promptReady = false, hudReady = false, hudShown = false;
 		std::atomic<bool> menuOpen{ false }, promptOpen{ false };
+		std::atomic<bool> lastPad{ false };   // (1.1) the player's last input came from a controller: questions show A/X/B, otherwise 1/2/3
 		std::string page = "main";
 		std::vector<std::string> history;
 		RE::FormID person = 0;
@@ -1068,7 +1069,7 @@ namespace HB::UI
 		const float speech = Cfg("voice") ? Speak(a, pt.quote) : 0.0f;
 		std::ostringstream o;
 		o << "{\"name\":" << Q(Name(a)) << ",\"title\":" << Q(Fill(pt.title, a)) << ",\"quote\":" << Q(Fill(pt.quote, a)) << ",\"timeout\":" << Cfg("promptTimeout")
-		  << ",\"speech\":" << speech << ",\"options\":[";
+		  << ",\"speech\":" << speech << ",\"pad\":" << (lastPad ? "true" : "false") << ",\"options\":[";
 		bool first = true;
 		for (auto [k, lbl] : { std::pair{ "a", pt.a }, std::pair{ "x", pt.x }, std::pair{ "b", pt.b } }) {
 			if (lbl.empty()) continue;
@@ -1266,7 +1267,8 @@ namespace HB::UI
 		SKSE::GetTaskInterface()->AddUITask([a] {
 			static int logged = 0;
 			if (logged < 40) { ++logged; spdlog::info("pad {} (menu {} prompt {})", a, static_cast<bool>(menuOpen), static_cast<bool>(promptOpen)); }
-			if (promptOpen && prisma->IsValid(promptView)) prisma->Invoke(promptView, ("padInput('" + a + "');").c_str());
+			// Escape from the keyboard comes this way too: it must not switch the question to controller buttons
+			if (promptOpen && prisma->IsValid(promptView)) prisma->Invoke(promptView, ((lastPad ? "padInput('" : "act('") + a + "');").c_str());
 			else if (menuOpen && prisma->IsValid(menuView)) prisma->Invoke(menuView, ("padInput('" + a + "');").c_str());
 		});
 	}
@@ -1296,6 +1298,10 @@ namespace HB::UI
 		if (!ev) return;
 		for (auto e = *ev; e; e = e->next) {
 			const auto dev = e->GetDevice();
+			if (e->AsButtonEvent() || e->AsThumbstickEvent()) {
+				if (dev == RE::INPUT_DEVICE::kGamepad) lastPad = true;
+				else if (dev == RE::INPUT_DEVICE::kKeyboard || dev == RE::INPUT_DEVICE::kMouse) lastPad = false;
+			}
 			if (auto ub = e->AsButtonEvent(); ub && ub->IsUp())
 				if (auto ue = RE::UserEvents::GetSingleton(); ue && ub->QUserEvent() == ue->activate) activateHoldFired = false;
 			if (menuOpen || promptOpen) {

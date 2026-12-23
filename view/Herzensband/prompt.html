@@ -25,7 +25,8 @@
 <body>
 <div id="box"><div id="title"></div><div id="quote"></div><div id="opts"></div><div id="timer"></div></div>
 <script>
-  var opts = [], cur = 0, timer = null, deadline = 0, total = 1, done = true;
+  var opts = [], cur = 0, timer = null, deadline = 0, total = 1, done = true, pad = false;
+  var KB = { a: "1", x: "2", b: "3" };   // keyboard keys for the three answers (controller: A / X / B)
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function answer(k) {
     if (done) return;
@@ -36,11 +37,12 @@
   }
   function draw() {
     var h = "";
-    opts.forEach(function (o, i) { h += '<span class="o ' + o.k + (i === cur ? " sel" : "") + '" data-i="' + i + '"><b>' + o.k.toUpperCase() + '</b>' + esc(o.label) + '</span>'; });
+    opts.forEach(function (o, i) { h += '<span class="o ' + o.k + (i === cur ? " sel" : "") + '" data-i="' + i + '"><b>' + (pad ? o.k.toUpperCase() : KB[o.k] || o.k) + '</b>' + esc(o.label) + '</span>'; });
     document.getElementById("opts").innerHTML = h;
   }
   function render(d) {
     opts = d.options || [];
+    pad = !!d.pad;
     cur = 0;
     done = false;
     document.getElementById("title").textContent = d.title || "";
@@ -59,20 +61,25 @@
     }, 100);
   }
   function has(k) { return opts.some(function (o) { return o.k === k; }); }
-  function padInput(a) {
+  function padInput(a) {   // from the controller (the DLL)
+    if (!pad) { pad = true; draw(); }
+    act(a);
+  }
+  function act(a) {
     if (a === "a" || a === "x" || a === "b") { if (has(a)) answer(a); else if (a === "b") answer("t"); }
     else if (a === "left" || a === "up") { cur = (cur + opts.length - 1) % opts.length; draw(); }
     else if (a === "right" || a === "down") { cur = (cur + 1) % opts.length; draw(); }
   }
   document.addEventListener("keydown", function (e) {
     var k = e.key;
-    if (k === "1" || k === "j" || k === "J") padInput("a");
-    else if (k === "2") padInput("x");
-    else if (k === "3" || k === "n" || k === "N") padInput("b");
+    if (pad) { pad = false; draw(); }
+    if (k === "1" || k === "j" || k === "J") act("a");
+    else if (k === "2") act("x");
+    else if (k === "3" || k === "n" || k === "N") act("b");
     else if (k === "Enter" || k === "e" || k === "E" || k === " ") { if (opts[cur]) answer(opts[cur].k); }
     else if (k === "Escape" || k === "Backspace") answer(has("b") ? "b" : "t");
-    else if (k === "ArrowLeft" || k === "ArrowUp" || k === "a" || k === "A") padInput("left");
-    else if (k === "ArrowRight" || k === "ArrowDown" || k === "d" || k === "D") padInput("right");
+    else if (k === "ArrowLeft" || k === "ArrowUp" || k === "a" || k === "A") act("left");
+    else if (k === "ArrowRight" || k === "ArrowDown" || k === "d" || k === "D") act("right");
     else return;
     e.preventDefault();
   });
