@@ -62,6 +62,7 @@
   body.talk #card { width: 26vw; max-height: none; padding: 1.1vh 1.2vw; }
   body.talk #ctitle { font-size: 2.5vh; }
   body.talk .stage { margin-top: 0.4vh; font-size: 1.3vh; }
+  .stage.friend { color: #bfe3ff; border-color: rgba(176,218,255,0.55); }
   body.talk .mood { margin: 0.6vh 0 0.2vh; font-size: 1.6vh; }
   body.talk #main { width: 26vw; max-height: 44vh; }
   body.talk .row { font-size: 2.2vh; padding: 0.55vh 1.2vw; }
@@ -99,13 +100,14 @@
     if (!c) return "";
     if (c.type === "person") {
       h += '<div id="ctitle">' + esc(c.name) + '</div>';
-      h += '<span class="stage">' + esc(c.stage) + '</span>';
+      h += '<span class="stage' + (c.friend ? ' friend' : '') + '">' + esc(c.stage) + '</span>';
       h += '<div class="mood">' + esc(c.mood) + '</div>';
       h += bar("Affection", c.aff, "linear-gradient(90deg,#c2406c,#ff8fb3)");
       h += bar("Trust", c.trust, "linear-gradient(90deg,#6a7fc0,#a8c0ff)");
       h += bar("Desire", c.desire, "linear-gradient(90deg,#b0405a,#ff6f7f)");
       if (c.jeal > 0) h += bar("Jealousy", c.jeal, "linear-gradient(90deg,#5d7a2e,#b5d65a)");
       if (c.fear > 0) h += bar("Fear of you", c.fear, "linear-gradient(90deg,#3d5a80,#a9cdf0)");
+      if (c.bond !== undefined) h += bar("Friendship", c.bond, "linear-gradient(90deg,#8ec7f2,#cfeaff)");
       if (c.content !== undefined) h += bar("Contentment", c.content, "linear-gradient(90deg,#b8862e,#ffd27a)");
       h += '<div class="facts">';
       h += 'Nature: <b>' + esc(c.pers) + '</b><br>Likes: <b>' + esc(c.likes) + '</b><br>';
@@ -118,7 +120,7 @@
       h += '</div>';
     } else if (c.type === "talk") {
       h += '<div id="ctitle">' + esc(c.name) + '</div>';
-      h += '<span class="stage">' + esc(c.stage) + '</span>';
+      h += '<span class="stage' + (c.friend ? ' friend' : '') + '">' + esc(c.stage) + '</span>';
       h += '<div class="mood">' + esc(c.mood) + '</div>';
     } else if (c.type === "player") {
       h += '<div id="ctitle">' + esc(c.name) + '</div><div id="csub">Your charm</div>';

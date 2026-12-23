@@ -45,6 +45,7 @@ Function SelfTest(int aiWithScene = 0) Global Native
 Function TestReport(string asText) Global Native
 Function DebugSet(Actor akActor, float afAff, float afDesire, int aiStage = -1) Global Native
 Function DebugInitiative(Actor akActor, string asAction) Global Native
+Function DebugFriend(Actor akActor, float afBond) Global Native   ; test: friendship value (1.1)
 Function OpenPerson(Actor akActor) Global Native
 Function OpenTalk(Actor akActor) Global Native
 Function HoldStarted(Actor akActor) Global Native

@@ -378,6 +378,7 @@ namespace HB
 			if (std::ranges::find(v.pers, p) != v.pers.end()) return v.folder.c_str();
 			if (v.pers.empty() && !any) any = &v;
 		}
+		if (pers == kCommanding || pers == kDomineering) return VoicePackFallback(female, kProud);   // (1.1) packs made for 1.0 know no "commanding": the proud voice fits
 		return any ? any->folder.c_str() : nullptr;
 	}
 	bool WorkHours(const Workplace& w, float hour)

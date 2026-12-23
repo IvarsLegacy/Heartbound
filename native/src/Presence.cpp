@@ -231,6 +231,12 @@ namespace HB
 		case kBold: return 0.30f;
 		case kPassionate: return 0.15f;
 		case kProud: return 0.05f;
+		case kCommanding: return 0.20f;
+		case kDomineering: return 0.25f;
+		case kClingy: return -0.25f;
+		case kFickle: return 0.10f;
+		case kAloof: return 0.05f;
+		case kGuilt: return -0.15f;
 		case kInfatuated: return 0.0f;
 		case kPlayful: return -0.05f;
 		case kDevoted: return -0.10f;
@@ -270,6 +276,7 @@ namespace HB
 			case kRomantic: return st == kStElven || st == kStGlass || st == kStStalhrim ? 0.4f : st == kStDaedric || st == kStOrcish ? -0.4f : 0.0f;
 			case kShy: return st == kStDaedric || st == kStDragon || st == kStOrcish ? -0.5f : st == kStElven ? 0.2f : 0.0f;
 			case kPlayful: return st == kStThief || st == kStGlass || st == kStDwemer ? 0.3f : 0.0f;
+			case kClingy: return st == kStElven || st == kStStalhrim ? 0.2f : st == kStDaedric || st == kStOrcish ? -0.3f : 0.0f;
 			case kDevoted: return st == kStNordic || st == kStImperial || st == kStStorm ? 0.2f : st == kStThief || st == kStDaedric ? -0.3f : 0.0f;
 			case kPassionate: return st == kStDaedric || st == kStDragon || st == kStGlass ? 0.3f : 0.0f;
 			default: return 0.0f;

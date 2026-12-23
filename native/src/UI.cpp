@@ -1,6 +1,6 @@
-// Herzensband - Prisma UI pages, prompts, HUD and input (keyboard + gamepad)
+// Herzensband - web UI pages (Magelight UI or Prisma UI), prompts, HUD and input (keyboard + gamepad)
 #include "HB.h"
-#include "PrismaUI_API.h"
+#include "UIHost.h"
 
 #include <cmath>
 #include <sstream>
@@ -14,7 +14,8 @@ namespace HB::UI
 
 	namespace
 	{
-		PRISMA_UI_API::IVPrismaUI1* prisma = nullptr;
+		UiHost host;
+		UiHost* prisma = nullptr;   // the active host (name kept: every call below reads as before)
 		PrismaView menuView = 0, promptView = 0, hudView = 0;
 		bool menuReady = false, promptReady = false, hudReady = false, hudShown = false;
 		std::atomic<bool> menuOpen{ false }, promptOpen{ false };
@@ -161,7 +162,9 @@ namespace HB::UI
 			const bool isNear = Near(a);
 			const bool knowsPers = r.aff >= 20 || r.stage >= kFriend;
 			std::ostringstream card;
-			card << "{\"type\":\"person\",\"name\":" << Q(Name(a)) << ",\"female\":" << (f ? "true" : "false") << ",\"stage\":" << Q(StageName(ShownStage(r), f))
+			const bool fm = r.friendMode != 0;   // (1.1) friends: their own levels, a blue badge and a friendship bar
+			card << "{\"type\":\"person\",\"name\":" << Q(Name(a)) << ",\"female\":" << (f ? "true" : "false") << ",\"stage\":" << Q(fm ? FriendLevelName(r.fLevel) : StageName(ShownStage(r), f))
+				 << (fm ? ",\"friend\":true" : std::string()) << ((fm || (r.fBond >= 1.0f && r.stage < kPartner)) ? ",\"bond\":" + std::to_string(std::lround(r.fBond)) : std::string())
 				 << ",\"stageIdx\":" << r.stage << ",\"aff\":" << std::lround(r.aff) << ",\"trust\":" << std::lround(r.trust) << ",\"desire\":" << std::lround(r.desire)
 				 << ",\"jeal\":" << std::lround(r.jeal) << ",\"fear\":" << std::lround(r.fear) << ",\"attraction\":" << std::lround(Attraction(a)) << ",\"mood\":" << Q(MoodText(a, r))
 				 << ",\"moodKey\":" << Q(MoodKey(r)) << ",\"pers\":" << Q(knowsPers ? PersName(t.pers) : "?") << ",\"likes\":" << Q(r.likesKnown ? CatName(t.likes) : "?")
@@ -186,22 +189,35 @@ namespace HB::UI
 				items.push_back({ "header", "", "Conversation" });
 				AddAction(items, a, "talk", "Chat", "A few kind words – strengthens your bond.");
 				AddAction(items, a, "compliment", "Pay a compliment", "Works better with good Speech and a well-groomed look.");
-				AddAction(items, a, "flirt", "Flirt", "Kindles desire – if {he} is drawn to you.");
+				if (!fm) AddAction(items, a, "flirt", "Flirt", "Kindles desire – if {he} is drawn to you.");
 				AddAction(items, a, "gift", "Give a gift", "Give {him} something from your inventory.");
 				items.push_back({ "header", "", "Closeness" });
 				AddAction(items, a, "hug", "Hug", "A warm embrace.");
-				AddAction(items, a, "hands", "Hold hands", "Take {his} hand.");
-				AddAction(items, a, "embrace", "Hold close", "A long, tender embrace.");
-				AddAction(items, a, "kiss", "Kiss", "A kiss.");
-				AddAction(items, a, "carry", "Carry in your arms", "Sweep {him} off {his} feet.");
-				AddAction(items, a, "intimate", "Get intimate", "An OStim scene suited to the spot (bed, bench, wall …).");
-				AddAction(items, a, "bed", "Go to bed together", "You lie down together in the nearest bed and cuddle.");
-				if (auto sp = FindSpecial(a); sp && sp->invite)
+				if (!fm) {   // between friends: hugs yes - holding hands, kisses and the like no
+					AddAction(items, a, "hands", "Hold hands", "Take {his} hand.");
+					AddAction(items, a, "embrace", "Hold close", "A long, tender embrace.");
+					AddAction(items, a, "kiss", "Kiss", "A kiss.");
+					AddAction(items, a, "carry", "Carry in your arms", "Sweep {him} off {his} feet.");
+				}
+				if (!fm || r.fwb) {
+					AddAction(items, a, "intimate", "Get intimate", "An OStim scene suited to the spot (bed, bench, wall …).");
+					AddAction(items, a, "bed", "Go to bed together", "You lie down together in the nearest bed and cuddle.");
+				}
+				if (auto sp = FindSpecial(a); !fm && sp && sp->invite)
 					AddAction(items, a, "whisper", "Whisper in {his} ear", "A few quiet words - perhaps {he} invites you to {his} chambers tonight.");
 				AddAction(items, a, "dance", "Ask for a dance", "A waltz, a tango... Needs OBallroom Dancing for OStim Standalone.");
 				AddAction(items, a, "dinner", "Dine together", "Share a meal at the inn – {he} sits with you, you eat, talk and laugh.");
-				AddAction(items, a, "date", "Ask for a date", "{He} picks the place and time – with a quest marker.");
+				if (!fm) AddAction(items, a, "date", "Ask for a date", "{He} picks the place and time – with a quest marker.");
+				if (fm) {
+					items.push_back({ "header", "", "Friendship" });
+					if (r.fLevel < 3) AddAction(items, a, "fr_best", "Ask to be best friends", "For close friends whose friendship runs deep. How many best friends you may have is a setting.");
+					if (r.fLevel >= 3 && !r.fwb) AddAction(items, a, "fr_plus", "Friends with benefits?", "Only between best friends - and only if {he} wants it too. You stay friends.");
+					if (r.fwb) AddAction(items, a, "fr_plus_end", "Just friends again", "No more benefits - the friendship stays.");
+					AddAction(items, a, "fr_more", "Maybe you're more to me than a friend", "From close friends on. {He} may say yes, need time to think - or say no.");
+					AddAction(items, a, "fr_end", "End the friendship", "{He} will be hurt.", true);
+				}
 				items.push_back({ "header", "", "Relationship" });
+				if (!fm && r.stage < kPartner) AddAction(items, a, "fr_offer", "Offer your friendship", "Just friends: no romance between you, a friendship of its own that grows from friend to best friend. {He} has to want it too.");
 				if (r.stage == kSmitten) AddAction(items, a, "relationship", "Propose a relationship", "Make it official.");
 				if (r.stage == kPartner) AddAction(items, a, "propose", "Propose marriage", "Requires high affection and trust.");
 				if (r.stage == kEngaged) {
@@ -217,10 +233,14 @@ namespace HB::UI
 				const bool atHomeSetup = r.homeSetup == 1 && pc && pc->GetFormID() == r.homeCell;
 				if (r.lifeState == 1 || r.lifeState == 2 || r.outWithYou) AddAction(items, a, "life_unfollow", r.outWithYou ? "Go home now" : r.lifeState == 2 && r.homeSetup == 0 ? "Not now - go back" : "You can go now", "{He} stops following you.");
 				else AddAction(items, a, "life_follow", "Follow me", "Anyone may come along - {he} decides. {He} won't become a follower.");
-				if (r.lifeState < 2 && r.stage >= kSmitten) AddAction(items, a, "life_movein", "Live with me", "{He} moves into your house - with {his} own daily routine there.");
+				if (r.lifeState < 2 && (r.stage >= kSmitten || fm)) {
+					if (fm) AddAction(items, a, "life_movein", "Move in with me (as friends)", "From close friends on. {He} moves into your house with {his} own daily routine - and needs a bed of {his} own.");
+					else AddAction(items, a, "life_movein", "Live with me", "{He} moves into your house - with {his} own daily routine there.");
+				}
 				if (r.lifeState == 2 && r.homeSetup == 0 && pc && pc->IsInteriorCell()) AddAction(items, a, "life_home_here", "This is your home now", "The house you're standing in. {He} will ask where you sleep and where the kitchen is.");
 				if (atHomeSetup) {
-					AddAction(items, a, "life_home_bed", "Here is our bed", "Stand at the bed you want to share.");
+					if (fm) AddAction(items, a, "life_home_bed", "Here is your bed", "Stand at the bed that will be {his} own - not the one you share with a partner.");
+					else AddAction(items, a, "life_home_bed", "Here is our bed", "Stand at the bed you want to share.");
 					AddAction(items, a, "life_home_kitchen", "Here is the kitchen", "Stand at the cooking pot or hearth.");
 					AddAction(items, a, "life_home_done", "That's everything", "{He} settles in. Anything you didn't show {him}, {he} finds {himself}.");
 				}
@@ -246,6 +266,12 @@ namespace HB::UI
 			Item t2{ "toggle", "tog:initsex", Fill("{He} may try to seduce you", a), "Asks for intimacy when desire runs high." };
 			t2.value = r.initSexAllowed ? 1 : 0;
 			items.push_back(t2);
+			{   // (1.1) who takes the lead - by nature, {him}, or you
+				const bool natural = TakesLead(a) && r.leadOverride < 0;
+				const std::string cur = r.leadOverride == 1 ? Fill("{He} leads", a) : r.leadOverride == 0 ? std::string("You lead") :
+					(natural ? Fill("By nature ({he} leads)", a) : std::string("By nature"));
+				items.push_back({ "action", "tog:lead", "Who takes the lead: " + cur, Fill("A changes it. Leading means {he} makes the first move, asks you out, proposes - and leads in intimate scenes.", a) });
+			}
 			items.push_back({ "danger", "confirm:reset", "Forget everything with this person", "Resets all values." });
 			return card.str();
 		}
@@ -385,7 +411,7 @@ namespace HB::UI
 			if (group == "aff") take({ "hug", "kiss", "hands", "embrace", "carry", "bed", "intimate" });
 			else if (group == "out") take({ "dance", "dinner", "date", "whisper" });
 			else if (group == "future") {
-				take({ "relationship", "propose", "marry_private", "marry_temple", "life_movein", "life_relocate", "life_job", "apologize", "poly_talk" });
+				take({ "relationship", "propose", "marry_private", "marry_temple", "fr_offer", "fr_best", "fr_plus", "fr_plus_end", "fr_more", "life_movein", "life_relocate", "life_job", "apologize", "poly_talk", "fr_end" });
 				for (auto& it : all)   // workplaces
 					if (it.kind == "action" && (it.id.starts_with("act:life_work:") || it.id == "act:life_quitwork") && std::ranges::find(done, it.id) == done.end()) { items.push_back(it); done.push_back(it.id); }
 			} else {
@@ -393,7 +419,8 @@ namespace HB::UI
 				take({ "life_home_bed", "life_home_kitchen", "life_home_done", "life_home_here", "talk", "compliment", "flirt", "gift", "life_follow", "life_unfollow" });
 				if (has({ "hug", "kiss", "hands", "embrace", "carry", "bed", "intimate" })) items.push_back({ "nav", "nav:talk:aff:" + me, "Affection…", "Hug, kiss, hold hands, cuddle…" });
 				if (has({ "dance", "dinner", "date", "whisper" })) items.push_back({ "nav", "nav:talk:out:" + me, "Go out together…", "Dance, dine, a date…" });
-				if (has({ "relationship", "propose", "marry_private", "marry_temple", "life_movein", "life_relocate", "life_job", "apologize", "poly_talk" })) items.push_back({ "nav", "nav:talk:future:" + me, "Our future…", "Where the two of you are heading." });
+				if (has({ "relationship", "propose", "marry_private", "marry_temple", "fr_offer", "fr_best", "fr_plus", "fr_more", "life_movein", "life_relocate", "life_job", "apologize", "poly_talk" }))
+					items.push_back({ "nav", "nav:talk:future:" + me, GetRel(a).friendMode ? "Our friendship…" : "Our future…", "Where the two of you are heading." });
 				if (items.empty())
 					for (auto& it : all) if (it.kind == "info") { items.push_back(it); break; }
 				items.push_back({ "nav", "nav:person:" + me, "More…", Fill("Everything about you and {n}.", a) });
@@ -404,25 +431,59 @@ namespace HB::UI
 				static const char* lv[] = { "", "{He}'s a little tipsy.", "{He}'s had a few too many.", "{He} can barely stand." };
 				mood += " " + Fill(lv[dl], a);
 			}
-			return "{\"type\":\"talk\",\"name\":" + Q(Name(a)) + ",\"stage\":" + Q(StageName(ShownStage(r), IsFemale(a))) + ",\"mood\":" + Q(mood) + "}";
+			return "{\"type\":\"talk\",\"name\":" + Q(Name(a)) + ",\"stage\":" + Q(r.friendMode ? FriendLevelName(r.fLevel) : StageName(ShownStage(r), IsFemale(a))) +
+				(r.friendMode ? ",\"friend\":true" : "") + ",\"mood\":" + Q(mood) + "}";
 		}
 
 		std::string PageHelp(std::vector<Item>& items)
 		{
-			const char* lines[] = {
-				"Open: press H (configurable) or hold D-pad down on a controller. Looking at someone opens their page.",
-				"In the menu: D-pad up/down or the left stick selects, A confirms, B goes back. Left stick left/right changes values – or press A/X.",
-				"Requests from people: A accepts, X picks the second choice (“Not now” or “More…”), B declines.",
-				"During an OStim scene, the same key toggles between free camera and first person (POV).",
-				"Affection grows through conversation, compliments, gifts, gestures and time spent together. Desire grows through flirting and kisses.",
-				"Stages: Stranger → Acquaintance → Friend → Smitten. Then you make it official: Partner → Engaged → Married.",
-				"Admirers: anyone who finds you attractive will seek you out. Charm grows with Speech, fame, fine clothes, jewelry and cleanliness.",
-				"Dates: the other person picks the place and time, and a quest marker shows the way. Stand someone up and they will be hurt.",
-				"Lie down in bed (Go To Bed) and a partner may join you. After a bed scene you can fall asleep together.",
+			struct Section { const char* title; std::vector<const char*> lines; };
+			const Section sections[] = {
+				{ "Opening Heartbound", {
+					"Quick dialogue: look at someone and HOLD Activate (E / A) for about half a second. A short press is Skyrim's normal talk.",
+					"Main menu: press H (configurable in the MCM) or hold D-pad down. Looking at someone opens their page.",
+					"In Skyrim's own dialogue, “About us...” opens Heartbound for that person too.",
+					"In the menu: D-pad or left stick selects, A confirms, B goes back. Left/right changes values.",
+					"Requests from people: A accepts, X picks the second choice (“Not now” or “More...”), B declines." } },
+				{ "Getting closer", {
+					"Affection grows through conversation, compliments, gifts, gestures and time together. Desire grows through flirting and kisses.",
+					"Stages: Stranger → Acquaintance → Friend → Smitten. Then make it official: Partner → Engaged → Married.",
+					"A greyed-out choice tells you why it is not possible yet. Hugs, dancing and dinner open at Friend; kisses, holding hands and dates at Smitten; carrying and sharing a bed at Partner.",
+					"Admirers: anyone who finds you attractive will seek you out. Charm grows with Speech, fame, fine clothes, jewelry and cleanliness." } },
+				{ "Friendship", {
+					"“Offer your friendship” on someone's page: if they agree too, you are friends - with no romance between you. Their romantic feelings are frozen, not lost.",
+					"Friendship grows with everyone - even before you are friends. Someone who isn't drawn to you romantically can still like you: a pastel-blue heart when you pass by or make a gesture. Once they like you enough, they may ask you themselves.",
+					"Friend → Good friend → Close friend → Best friend. Talking, hugs, gifts, dinner, dancing and a drink together let it grow; a friendship forgives more than love and only fades after a week apart.",
+					"Best friends need a close friendship and both of you agreeing. How many you may have is set in Settings → Friends (normally 1, 0 = unlimited). Best friends can agree on “friends with benefits”.",
+					"Friends hug you, buy you a drink, and tell you honestly how things stand with your partners - or who secretly has an eye on you. Skyrim's own rank follows: close friends become confidants, best friends allies who fight at your side.",
+					"Close friends can move in with you (“Move in with me (as friends)”). Show them a bed of their own - not the one you share with a partner.",
+					"From close friend on: “Maybe you're more to me than a friend”. They may say yes, need a few days to think (then they bring it up themselves) - or say no, which strains the friendship for a while." } },
+				{ "Dates and marriage", {
+					"Dates: the other person picks the place and a time between 21:00 and 23:00. A quest marker shows the way. Stand someone up and they will be hurt.",
+					"Cancel a date in the main menu. Dinner works in an inn; dancing needs a tavern or open sky and room.",
+					"Proposal: as Partner with high affection and trust. Marry in a private ceremony or at the Temple of Mara (Amulet of Mara)." } },
+				{ "Follow me and living together", {
+					"“Follow me”: anyone can come along, but they decide. They are not a follower; “You can go now” or “Go home now” sends them back.",
+					"Living together (from Smitten): “Live with me”, then in your home “This is your home now”, “Here is our bed”, “Here is the kitchen” and “That's everything”.",
+					"Up to 8 people can live with you. Someone with a real job keeps working from 8 to 16 unless you ask them to stay home.",
+					"“Let's live here instead” moves you all to another home; “Move out” ends it." } },
+				{ "Closeness and scenes", {
+					"Lie down in bed (Go To Bed) and a partner may join you. After a bed scene you can fall asleep together.",
+					"Some people take the lead (\"Commanding\"): they make the first move, ask you out, ask you to be theirs, propose - and lead in scenes. On each person's page you can choose who leads.",
+					"\"Domineering\" people (Uthgerd, for one) go further: they don't court you, they expect to be courted. Praise and fine gifts win them, cheap ones insult them; they make demands, summon you, are quick to jealousy and slow to forgive.",
+					"\"Clingy\" people need to hear it: they come to you often - do you still love them, may they hold your hand - and now and then ask if they're getting on your nerves. Say \"a little\" and they try to give you space for a few days. Quick to jealousy, quick to forgive.",
+					"\"Fickle\" people fall for you fast - and lose interest just as fast when nothing new happens. Dates, dances, surprises keep them.",
+					"\"Aloof\" people are cool and distant: slow to thaw, they rarely come to you or say it. But when they do, it counts double - and they are loyal like no one else.",
+					"\"Guilt-tripping\" people make you feel guilty when you say no, miss a wish or leave them alone: \"No, it's fine... I'm not important anyway.\" Comfort them and they'll try it again.",
+					"Partners sometimes come by just to say \"I love you\" - one button, nothing to decide.",
+					"During an OStim scene, the menu key toggles between free camera and first person (POV).",
+					"The full guide is on the Nexus page of Heartbound." } },
 			};
-			items.push_back({ "header", "", "How it works" });
-			for (auto l : lines) items.push_back({ "info", "", l });
-			return "{\"type\":\"title\",\"title\":\"Help & controls\",\"subtitle\":\"Heartbound 1.0\"}";
+			for (const auto& sec : sections) {
+				items.push_back({ "header", "", sec.title });
+				for (auto l : sec.lines) items.push_back({ "info", "", l });
+			}
+			return "{\"type\":\"title\",\"title\":\"Help & controls\",\"subtitle\":\"Heartbound 1.1\"}";
 		}
 
 		std::string Build()
@@ -633,6 +694,7 @@ namespace HB::UI
 					Rel& r = GetRel(a);
 					if (c == "tog:init") r.initAllowed = !r.initAllowed;
 					if (c == "tog:initsex") r.initSexAllowed = !r.initSexAllowed;
+					if (c == "tog:lead") r.leadOverride = r.leadOverride == -1 ? 1 : r.leadOverride == 1 ? 0 : -1;
 					Render();
 					return;
 				}
@@ -684,6 +746,54 @@ namespace HB::UI
 				if (act == "reunion" && sp->reunion) return { "{n} missed you!", sp->reunion, "Take {him} in your arms", "A quick hello", "Turn away" };
 				if (act == "confess" && sp->confess) return { "{n} has something to tell you", sp->confess, "I feel the same", "I need time", "I don't feel that way" };
 			}
+			// (1.1) the best friend asks - rarely - whether you'd like to; two honest answers, neither hurts the friendship
+			if (act == "love_say") {   // (1.1) just to say it - one button
+				const int pp = GetTraits(a).pers;
+				if (pp == kAloof) return { "{n} stops you", pick({ "I'm not good at saying this. …I love you. There. I said it.", "Don't make a thing of it. …I love you." }), "I love you too", "", "" };
+				if (pp == kDomineering) return { "{n} looks at you", pick({ "Don't let it go to your head. …I love you." }), "I love you too", "", "" };
+				return { "{n} smiles at you", pick({ "I just wanted to say… I love you.", "Nothing. I just love you, that's all.", "Hey. I love you. That's it. Go on.",
+					"I was just thinking about you. …I love you." }), "I love you too", "", "" };
+			}
+			if (act == "guilt_trip") return { "{n} sighs", pick({ "No, it's fine. Really. I'm used to not being important.", "Don't worry about me. Nobody ever does.",
+				"I waited, you know. …But it's fine. You had better things to do.", "You go on. I'll be here. Alone. As always." }), "You are important to me", "", "Stop guilt-tripping me" };
+			if (act == "cling_ask") {   // (1.1) Clingy
+				if (r && r->friendMode) return { "{n} needs to hear it", pick({ "We're still friends, right? You'd tell me if I did something wrong?", "You're not angry with me, are you? We're still friends?" }), "Of course we are", "", "Not now" };
+				if (r && r->stage >= kPartner) return { "{n} needs to hear it", pick({ "Do you still love me?", "You'd tell me if something was wrong, right? …Do you still love me?",
+					"Can I ask you something? …You still love me, don't you?", "Tell me you love me. Just once more." }), "Of course I do", "", "Not now" };
+				return { "{n} needs to hear it", pick({ "You do like me, don't you? Even a little?", "Am I… am I special to you? Just a little?" }), "Of course you are", "", "Not now" };
+			}
+			if (act == "cling_nerve") return { "{n} looks unsure", pick({ "I'm not getting on your nerves, am I? You can tell me.", "I ask you that a lot, don't I? …Am I too much?" }),
+				"Never - ask me anything", "", "A little, honestly" };
+			if (act == "fr_npc_offer") return { "{n} wants to ask you something", pick({ "Can I say something? I like having you around. Friends?",
+				"You know, I don't have many people I'd call a friend. I'd like you to be one.", "Hey. I think we get along. How about it - friends?" }),
+				"Gladly - friends", "", "I'd rather not" };
+			if (act == "fr_plus_ask") return { "{n} has a question - between friends", pick({ "So… it's just us. Would you want to? No strings - we stay friends either way.",
+				"Can I ask you something odd? Would you… with me? Just as friends. Say no and nothing changes.", "Hey. How about it - you and me, tonight? Still friends after, I promise." }),
+				"Why not - but we stay friends", "", "I'd rather we just stay friends" };
+			if (GetTraits(a).pers == kDomineering) {   // (1.1) Domineering: she expects, she does not ask
+				if (act == "summon") return { "{n} snaps {his} fingers at you", pick({ "You. Here. Now.", "Did I say you could wander off? Come here.", "I want you at my side. Don't make me say it twice.",
+					"Stop wasting your time on them. You're with me." }), "Go to {him}", "In a moment", "Ignore {him}" };
+				if (act == "neglect") return { "{n} is waiting for you - and not patiently", pick({ "Days. You left me waiting for days. Do you know who you're dealing with?",
+					"You forget your place. You come back to ME - not whenever it suits you." }), "It won't happen again", "I had things to do", "Don't order me around" };
+				if (act == "claim") return { "{n} has made a decision", pick({ "You've been chasing me long enough. I've decided: you're mine. Don't make me regret it.",
+					"I've chosen you. Most would kill for that. Say yes." }), "Yes", "Give me time", "No" };
+				if (act == "npc_propose") return { "{n} has made another decision", pick({ "We'll marry. I've decided. You'll thank me for it.", "You'll be my husband - or no one's. Well?" }), "Yes", "Not yet", "No" };
+				if (act == "kiss") return { "{n} grabs you by the collar", pick({ "You're mine. Come here.", "Hold still. I'm taking what's mine." }), "Kiss {him}", "Not now", "Push {him} away" };
+				if (act == "sex") return { "{n} looks at you like a prize", pick({ "Tonight you're mine. Come.", "You'll do as I say tonight. Come." }), "Follow {him}", "Later", "No" };
+				if (act == "date_invite") return { "{n} informs you of your evening", pick({ "Tonight you're taking me out. I've already chosen the place. Be on time.", "I expect you tonight. Don't disappoint me." }), "I'll be there", "Another time", "No" };
+			}
+			if (TakesLead(a)) {   // (1.1) Commanding: no asking - she tells you
+				if (act == "kiss") return { "{n} pulls you close", pick({ "Come here. I'm not asking.", "Enough talk.", "Hold still." }), "Kiss {him}", "Not now", "Push {him} away" };
+				if (act == "hands") return { "{n} takes your hand", pick({ "You're walking with me.", "Give me your hand. Don't argue." }), "Let {him}", "Not now", "Pull away" };
+				if (act == "embrace") return { "{n} pulls you into {his} arms", pick({ "Come here. You look like you need this.", "Stay. That's an order." }), "Stay", "Not now", "Pull free" };
+				if (act == "hug") return { "{n} grabs you in a hug", pick({ "Come here, you.", "Don't make that face. Come here." }), "Hug", "Not now", "Pull free" };
+				if (act == "sex") return { "{n} takes you by the hand", pick({ "You're coming with me. Now.", "I've waited long enough. Come.", "No more waiting. You're mine tonight." }), "Follow {him}", "Later", "No" };
+				if (act == "date_invite") return { "{n} has made plans for you", pick({ "Tonight. You and me. I've already picked the place.", "I'm taking you out tonight. Don't be late.", "Clear your evening. You're spending it with me." }), "I'll be there", "Another time", "No" };
+			}
+			if (act == "claim") return { "{n} stands right in front of you", pick({ "I'm done waiting for you to say it. You're mine - and I'm yours. Agreed?",
+					"I don't do this halfway. I want you, all of you. Say yes.", "Everyone in Skyrim can see it. Let's stop pretending. Be mine." }), "Yes", "Give me time", "No" };
+			if (act == "npc_propose") return { "{n} has a question for you", pick({ "I've faced worse than this. Marry me. Say yes.",
+					"I want you at my side for good. I'm asking you to marry me.", "No speeches. Will you marry me or not?" }), "Yes, I will", "Not yet", "No" };
 			if (act == "sit_comfort") return { "{n} looks at you with worry", pick({ "You look worn out, love. Come here... let me hold you for a while.", "You've been carrying too much. Put it down for a moment. Come.", "Hey. Breathe. I'm here." }), "Let {him} hold you", "Just talk", "I'm fine" };
 			if (act == "sit_drink") return { "{n} waves the innkeeper over", pick({ "Let me buy you a drink. You look like you need one.", "Sit with me a while - this round is on me.", "Another mead? My treat." }), "Gladly", "Just one, then", "Not tonight" };
 			if (act == "sit_rain") return { "{n} pulls you under {his} cloak", pick({ "Come here, you're soaking wet. You'll catch your death.", "Gods, you're freezing. Come closer.", "Share the cloak with me. I don't bite. Much." }), "Huddle close", "I'm fine", "Step away" };
@@ -736,6 +846,9 @@ namespace HB::UI
 					const std::string act = promptAction;
 					const std::string answer = ans == "t" ? "x" : ans;
 					spdlog::info("prompt {} {} -> {}", a ? Name(a) : "?", act, answer);
+					// you answered while she was still talking: she breaks off, as in Skyrim's own dialogue - her reply
+					// or the kiss / scene that follows starts cleanly instead of under her last sentence
+					StopSpeech(a);
 					if (a) PromptAnswered(a, act, answer);
 					SendEvent("HB_Prompt", act + ":" + answer, 0, a);
 				});
@@ -743,6 +856,13 @@ namespace HB::UI
 		}
 
 		void OnPageLog(const char* m) { spdlog::info("page: {}", m ? m : ""); }
+
+		// Magelight only: our view lost the UI mode without us closing it (a save loaded, its toggle key, another mod)
+		void OnFocusLost(PrismaView v)
+		{
+			if (v == menuView && menuOpen) SKSE::GetTaskInterface()->AddUITask([] { DoClose(); });
+			else if (v == promptView && promptOpen) OnPromptAnswer("t");
+		}
 
 		void EnsureHud()
 		{
@@ -778,26 +898,31 @@ namespace HB::UI
 
 	void Init()
 	{
-		prisma = static_cast<PRISMA_UI_API::IVPrismaUI1*>(PRISMA_UI_API::RequestPluginAPI(PRISMA_UI_API::InterfaceVersion::V1));
-		if (!prisma) { spdlog::warn("Prisma UI not installed - Herzensband menus are unavailable"); return; }
-		menuView = prisma->CreateView("Herzensband/menu.html", [](PrismaView v) { prisma->Hide(v); menuReady = true; spdlog::info("menu view ready"); });
-		prisma->Hide(menuView);
+		UiHost::Instance() = &host;
+		if (!host.Init(&OnFocusLost)) { spdlog::warn("Neither Magelight UI nor Prisma UI is installed - Herzensband menus are unavailable"); return; }
+		prisma = &host;
+		const bool ml = host.IsMagelight();
+		// Prisma: views start shown, hide them once loaded. Magelight: they start hidden and must not be hidden on load
+		// (the page may load only when we first show it, and the player may already have opened it)
+		menuView = prisma->CreateView("menu.html", [](PrismaView v) { if (!prisma->IsMagelight()) prisma->Hide(v); menuReady = true; spdlog::info("menu view ready"); }, ViewKind::Menu);
+		if (!ml) prisma->Hide(menuView);
 		prisma->RegisterJSListener(menuView, "hbSend", OnCommand);
 		prisma->RegisterJSListener(menuView, "pageLog", OnPageLog);
-		promptView = prisma->CreateView("Herzensband/prompt.html", [](PrismaView v) { prisma->Hide(v); promptReady = true; spdlog::info("prompt view ready"); });
-		prisma->Hide(promptView);
+		promptView = prisma->CreateView("prompt.html", [](PrismaView v) { if (!prisma->IsMagelight()) prisma->Hide(v); promptReady = true; spdlog::info("prompt view ready"); }, ViewKind::Prompt);
+		if (!ml) prisma->Hide(promptView);
 		prisma->RegisterJSListener(promptView, "hbAnswer", OnPromptAnswer);
 		prisma->RegisterJSListener(promptView, "pageLog", OnPageLog);
-		hudView = prisma->CreateView("Herzensband/hud.html", [](PrismaView v) {
+		hudView = prisma->CreateView("hud.html", [](PrismaView v) {
 			hudReady = true;
-			prisma->Hide(v);
+			if (!prisma->IsMagelight()) prisma->Hide(v);
 			spdlog::info("hud view ready");
-		});
-		prisma->Hide(hudView);
+		}, ViewKind::Hud);
+		if (!ml) prisma->Hide(hudView);
 		prisma->RegisterJSListener(hudView, "pageLog", OnPageLog);
 		prisma->SetOrder(hudView, 0);
 		prisma->SetOrder(promptView, 5);
 		prisma->SetOrder(menuView, 10);
+		if (host.ReadyOnCreate() && menuView && promptView && hudView) menuReady = promptReady = hudReady = true;
 	}
 
 	std::string DebugPage(const std::string& pg, RE::FormID who)
@@ -811,7 +936,7 @@ namespace HB::UI
 	}
 	std::string ViewState()
 	{
-		return std::string("prisma=") + (prisma ? "1" : "0") + " menu=" + (menuReady ? "1" : "0") + " prompt=" + (promptReady ? "1" : "0") + " hud=" + (hudReady ? "1" : "0") +
+		return std::string("ui=") + (prisma ? prisma->Name() : "none") + " menu=" + (menuReady ? "1" : "0") + " prompt=" + (promptReady ? "1" : "0") + " hud=" + (hudReady ? "1" : "0") +
 		       " menuOpen=" + (menuOpen ? "1" : "0") + " promptOpen=" + (promptOpen ? "1" : "0");
 	}
 	bool Ready() { return prisma && menuReady; }
@@ -845,7 +970,7 @@ namespace HB::UI
 	static void Open()
 	{
 		if (!Ready()) {
-			SendEvent("HB_Notify", "Heartbound: Prisma UI is missing or not ready yet.", 0, nullptr);
+			SendEvent("HB_Notify", "Heartbound: Magelight UI or Prisma UI is missing, or the menu is not ready yet.", 0, nullptr);
 			return;
 		}
 		menuOpen = true;
@@ -930,14 +1055,20 @@ namespace HB::UI
 		}
 		const int mode = Cfg("initMode");
 		const bool tender = act == "hug" || act == "hands" || act == "embrace" || act == "carry" || act == "kiss" || act == "reunion" || act == "gift" || act == "worry";
-		const bool choiceNeeded = act.starts_with("ly_") || act.starts_with("sit_") || act == "strip" || act == "confess" || act == "neglect" || act == "confront" || act == "admire_approach" || act == "proposition" || act == "date_invite" || act == "meet_arrived" ||
+		const bool choiceNeeded = act.starts_with("ly_") || act.starts_with("sit_") || act.starts_with("cling_") || act == "guilt_trip" || act == "strip" || act == "confess" || act == "claim" || act == "npc_propose" || act == "summon" || act == "neglect" || act == "confront" || act == "admire_approach" || act == "proposition" || act == "date_invite" || act == "meet_arrived" ||
 		                          act == "sleep_after" || act == "sleep_cuddle" || act == "bed_join";
-		if (!choiceNeeded && (mode == 2 || (mode == 1 && tender))) return false;
+		if (!choiceNeeded && (mode == 2 || (mode == 1 && tender))) {
+			if (act == "love_say" && a) PromptAnswered(a, act, "a");   // (1.1) no question asked: {he} simply says it
+			return false;
+		}
 		if (!promptReady || !prisma) return false;
 		const auto pt = PromptFor(a, act);
+		// her opening words are heard - every question, not only Special's. The time to answer only starts once she
+		// has finished speaking: a short timeout never runs out while she is still in the middle of her sentence.
+		const float speech = Cfg("voice") ? Speak(a, pt.quote) : 0.0f;
 		std::ostringstream o;
 		o << "{\"name\":" << Q(Name(a)) << ",\"title\":" << Q(Fill(pt.title, a)) << ",\"quote\":" << Q(Fill(pt.quote, a)) << ",\"timeout\":" << Cfg("promptTimeout")
-		  << ",\"options\":[";
+		  << ",\"speech\":" << speech << ",\"options\":[";
 		bool first = true;
 		for (auto [k, lbl] : { std::pair{ "a", pt.a }, std::pair{ "x", pt.x }, std::pair{ "b", pt.b } }) {
 			if (lbl.empty()) continue;
@@ -945,7 +1076,6 @@ namespace HB::UI
 			first = false;
 		}
 		o << "]}";
-		if (Cfg("voice")) Speak(a, pt.quote);   // her opening words are heard - every question, not only Special's
 		promptActor = a->GetFormID();
 		promptAction = act;
 		promptOpen = true;
@@ -971,7 +1101,7 @@ namespace HB::UI
 
 	void ShowToast(const std::string& text, int kind)
 	{
-		if (!Cfg("toasts") && kind != 4) return;
+		if (!Cfg("toasts") && kind != 4 && kind != 6) return;
 		if (!prisma || !hudReady) { SendEvent("HB_Notify", text, 0, nullptr); return; }
 		const std::string js = "toast(" + Q(text) + "," + std::to_string(kind) + ");";
 		SKSE::GetTaskInterface()->AddUITask([js] {
@@ -1088,7 +1218,9 @@ namespace HB::UI
 	void Emote(RE::Actor* a, const char* mood)
 	{
 		const std::string m = mood ? mood : "";
-		const char* sym = m == "love" ? "hearts" : (m == "blush" || m == "smile") ? "heart" : m == "sad" ? "broken" :
+		const Rel* fr = a ? FindRel(a->GetFormID()) : nullptr;
+		const bool friendly = FriendlyOnly(a) && !(fr && fr->fwb && m == "blush");   // (1.1) friends - and anyone not drawn to you that way - show blue hearts
+		const char* sym = m == "love" ? (friendly ? "fhearts" : "hearts") : (m == "blush" || m == "smile") ? (friendly ? "fheart" : "heart") : m == "sad" ? "broken" :
 		                  (m == "angry" || m == "annoyed") ? "cloud" : m == "puzzled" ? "question" :
 		                  (m == "disgust" || m == "disliked") ? "disgust" : (m == "fear" || m == "scared") ? "fear" : nullptr;
 		if (sym) EmoteSym(a, sym);
@@ -1167,6 +1299,16 @@ namespace HB::UI
 			if (auto ub = e->AsButtonEvent(); ub && ub->IsUp())
 				if (auto ue = RE::UserEvents::GetSingleton(); ue && ub->QUserEvent() == ue->activate) activateHoldFired = false;
 			if (menuOpen || promptOpen) {
+				// Prisma UI keeps Escape from the page (arrows and Enter reach it, Escape never does), so a keyboard player
+				// could not leave the menu: Escape is read here and goes back a page / closes / answers "No", as the footer says.
+				// Magelight hands Escape to the page itself (and ends its UI mode), so there it must not count twice.
+				if (dev == RE::INPUT_DEVICE::kKeyboard) {
+					if (auto kb = e->AsButtonEvent(); kb && kb->IsDown() && kb->GetIDCode() == 0x01 && prisma && !prisma->IsMagelight()) {
+						spdlog::info("escape key -> back (Prisma keeps it from the page)");
+						PadInput("b");
+					}
+					continue;
+				}
 				if (dev != RE::INPUT_DEVICE::kGamepad) continue;
 				const char* act = nullptr;
 				if (auto t = e->AsThumbstickEvent()) {

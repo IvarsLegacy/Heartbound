@@ -50,10 +50,11 @@
     clearInterval(timer);
     if (d.timeout === 0) { document.getElementById("timer").style.width = "0%"; return; }   // waits until you answer
     total = (d.timeout || 30) * 1000;
-    deadline = Date.now() + total;
+    // the time to answer starts once she has finished speaking - until then the bar stays full
+    deadline = Date.now() + Math.max(0, d.speech || 0) * 1000 + 500 + total;
     timer = setInterval(function () {
       var left = deadline - Date.now();
-      document.getElementById("timer").style.width = Math.max(0, left / total * 100) + "%";
+      document.getElementById("timer").style.width = Math.max(0, Math.min(1, left / total) * 100) + "%";
       if (left <= 0) answer("t");
     }, 100);
   }

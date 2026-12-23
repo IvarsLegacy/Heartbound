@@ -41,33 +41,21 @@ Function QuietOStim(Actor npc)
 		endwhile
 		ostimQuiet = true
 	endif
-	; who leads: the setting, otherwise her nature (passionate, playful, proud, bold women lead)
-	bool sheLeads = false
-	int role = HB_Core.GetSetting("ffRole")
-	if role == 1
-		sheLeads = true
-	elseif role == 0
-		int pers = HB_Core.GetStat(npc, "pers") as int
-		sheLeads = pers == 1 || pers == 3 || pers == 4 || pers == 6
-	endif
-	float[] want = new float[8]
-	want[0] = 0.0
-	if sheLeads
-		want[2] = 1.0
-		want[4] = 1.0
-	else
-		want[1] = 1.0
-		want[3] = 1.0
-	endif
+	; (1.1) only OStim's two questions are kept quiet during our own scene: "who else joins?" (0) and "dom or sub?" (5-7).
+	; The player's roles (always dom / always sub, 1-4) are never touched any more: forced on, OStim found no starting
+	; animation for many couples - and if a save was loaded mid-scene they stayed on and broke every other OStim scene too
+	; (NPCs Approach, OStim's own key). Who leads is set for our scene alone (OThreadBuilder.SetDominantActors).
 	int j = 0
 	while j < 8
-		GlobalVariable g2 = Game.GetFormFromFile(ids[j], "OStim.esp") as GlobalVariable
-		if g2
-			g2.SetValue(want[j])
+		if j == 0 || j >= 5
+			GlobalVariable g2 = Game.GetFormFromFile(ids[j], "OStim.esp") as GlobalVariable
+			if g2
+				g2.SetValue(0.0)
+			endif
 		endif
 		j += 1
 	endwhile
-	HB_Core.TestReport("ostim quiet, she leads " + sheLeads)
+	HB_Core.TestReport("ostim quiet (questions only)")
 EndFunction
 
 Function RestoreOStim()
@@ -122,6 +110,12 @@ Function Init()
 	RegisterForModEvent("ostim_thread_start", "OnOStimStart")
 	RegisterForModEvent("ostim_thread_end", "OnOStimEnd")
 	RegisterForSleep()
+	; a save made during one of our scenes kept OStim's settings changed (1.0 also forced the player's role): put the
+	; player's own OStim settings back the moment the game loads - this also repairs saves already affected
+	if ostimQuiet && !OActor.IsInOStim(player)
+		RestoreOStim()
+		HB_Core.TestReport("ostim settings restored after load")
+	endif
 	ourThread = -1
 	HB_Core.SetBusy(false)
 	HB_Core.SetInScene(false)
@@ -618,7 +612,7 @@ Function FinishInitiative(Actor npc, string act, string ans)
 				return
 			endif
 		endif
-	elseif act == "confess"
+	elseif act == "confess" || act == "claim" || act == "npc_propose" || act == "summon"
 		if ans == "a"
 			StartScene(npc, "kiss", None)
 			return
@@ -696,6 +690,11 @@ Function FinishInitiative(Actor npc, string act, string ans)
 			HB_Core.MeetingDone(npc, 0)
 			StopMeetQuest(npc)
 		endif
+	endif
+	if act == "fr_plus_ask" && ans == "a"
+		; (1.1) the best friend asked - "why not, but we stay friends": right now
+		StartScene(npc, "sex", None)
+		return
 	endif
 	; confront, admire_approach, proposition, date_invite: the DLL did the rest
 	npc.ClearLookAt()
@@ -1316,17 +1315,18 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		else
 			OThreadBuilder.NoFurniture(b)
 		endif
-		; who leads - only matters for two women (OStim decides the rest)
-		int role = HB_Core.GetSetting("ffRole")
-		if role > 0 && player.GetActorBase().GetSex() == 1 && npc.GetActorBase().GetSex() == 1
+		; who leads (1.1): their page, the setting for two women, a Commanding nature - otherwise OStim decides
+		int leads = HB_Core.GetStat(npc, "leads") as int
+		if leads >= 0
 			Actor[] dom = new Actor[1]
-			if role == 1
+			if leads == 1
 				dom[0] = npc
 			else
 				dom[0] = player
 			endif
 			OThreadBuilder.SetDominantActors(b, dom)
 		endif
+		HB_Core.TestReport("scene leads " + leads)
 	endif
 	OThreadBuilder.SetMetadataCSV(b, "herzensband,hb_" + kind)
 	ApplyCameraDefault()
@@ -1337,6 +1337,18 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 	QuietOStim(npc)
 	ourThread = OThreadBuilder.Start(b)
 	HB_Core.TestReport("scene " + kind + " thread " + ourThread)
+	; who leads is a wish, never a wall: OStim had no scene for it with these two - the same scene again, OStim chooses
+	if ourThread < 0 && kind == "sex" && (HB_Core.GetStat(npc, "leads") as int) >= 0
+		b = OThreadBuilder.Create(acts)
+		if furn
+			OThreadBuilder.SetFurniture(b, furn)
+		else
+			OThreadBuilder.NoFurniture(b)
+		endif
+		OThreadBuilder.SetMetadataCSV(b, "herzensband,hb_" + kind)
+		ourThread = OThreadBuilder.Start(b)
+		HB_Core.TestReport("scene " + kind + " again without a lead: thread " + ourThread)
+	endif
 	if ourThread < 0
 		ourKind = ""
 		RestoreOStim()

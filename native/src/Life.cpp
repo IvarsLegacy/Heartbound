@@ -149,10 +149,12 @@ namespace HB
 		}
 		if (what == "movein") {
 			if (r.lifeState >= 2) { Toast(Name(a) + " already lives with you.", 0); return -1; }
-			if (!InterestAllowed(a) || r.stage < kSmitten) { Toast(Fill("{He} doesn't feel that close to you yet.", a), 0); return -1; }
+			// (1.1) close friends may move in too - as friends, with a bed of their own
+			if (r.friendMode && r.fLevel < 2) { Toast(Fill("Only close friends move in with you. Your friendship with {n} has to grow first.", a), 0); return -1; }
+			if (!r.friendMode && (!InterestAllowed(a) || r.stage < kSmitten)) { Toast(Fill("{He} doesn't feel that close to you yet.", a), 0); return -1; }
 			if (Spouse(a)) { { auto sp = Spouse(a); Quote(a, sp && sp->GetSex() != RE::SEX::kFemale ? "I have a husband. You know I can't." : "I have a wife. You know I can't.", 2); } return 0; }
 			if (FreeResSlot(a->GetFormID()) < 0) { Toast("Your home is full - eight is the most.", 0); return -1; }
-			float chance = 15.0f + r.aff * 0.5f + r.trust * 0.4f + (partner ? 35.0f : 0.0f);
+			float chance = 15.0f + r.aff * 0.5f + r.trust * 0.4f + (partner ? 35.0f : 0.0f) + (r.friendMode ? r.fBond * 0.3f : 0.0f);
 			if (t.pers == kShy) chance -= 15.0f;
 			if (t.pers == kDevoted || t.pers == kInfatuated || t.pers == kRomantic) chance += 15.0f;
 			if (t.pers == kProud) chance -= 10.0f;
@@ -161,7 +163,8 @@ namespace HB
 				r.lifeState = 2;
 				r.homeSetup = 0;
 				r.keepsJob = HasRealJob(a) ? 1 : 0;
-				Quote(a, r.keepsJob ? "Live with you? Yes! I'll keep my work by day - but the evenings are ours. Show me our home." : "Live with you? Yes… yes! Show me our home.", 1);
+				if (r.friendMode) Quote(a, r.keepsJob ? "Move in with you? As friends - why not! I'll keep my work by day. I'll need a bed of my own, mind." : "Move in with you? Ha - as friends, yes! Just give me a bed of my own.", 6);
+				else Quote(a, r.keepsJob ? "Live with you? Yes! I'll keep my work by day - but the evenings are ours. Show me our home." : "Live with you? Yes… yes! Show me our home.", 1);
 				Face(a, "happy", 6);
 				r.aff = Clamp(r.aff + 5.0f, 0.0f, 100.0f);
 			} else {
@@ -210,9 +213,9 @@ namespace HB
 			r.homeSetup = 1;
 			auto bed = FindHomeSpot(c, "bed", p->GetPosition());
 			auto kitchen = FindHomeSpot(c, "kitchen", p->GetPosition());
-			r.homeBed = bed ? bed->GetFormID() : 0;
+			r.homeBed = (bed && !r.friendMode) ? bed->GetFormID() : 0;   // a friend doesn't just take a bed - you show {him} one of {his} own
 			r.homeKitchen = kitchen ? kitchen->GetFormID() : 0;
-			Quote(a, "So this is home… it's lovely. Where do we sleep? And where's the kitchen? Show me.", 1);
+			Quote(a, r.friendMode ? "Nice place. So - where do I sleep? A bed of my own, please. And where's the kitchen?" : "So this is home… it's lovely. Where do we sleep? And where's the kitchen? Show me.", r.friendMode ? 6 : 1);
 			Face(a, "happy", 5);
 			auto bm = bed && bed->GetBaseObject() ? bed->GetBaseObject()->As<RE::TESModel>() : nullptr;
 			spdlog::info("life: {} home in '{}' slot {} - found bed {:08X} '{}' ({}), kitchen {:08X} (player home {})", Name(a), c->GetFullName(), slot, r.homeBed,
@@ -225,6 +228,19 @@ namespace HB
 			const bool bedKind = what == "home_bed";
 			auto spot = FindHomeSpot(c, bedKind ? "bed" : "kitchen", p->GetPosition());
 			if (spot && spot->GetPosition().GetDistance(p->GetPosition()) > 600.0f) spot = nullptr;
+			if (bedKind && spot && r.friendMode) {
+				// a friend's bed is {his} own: not the one you share with a partner who lives here
+				for (auto& [oid, o] : AllRels())
+					if (oid != a->GetFormID() && o->lifeState >= 2 && !o->friendMode && o->homeBed == spot->GetFormID()) {
+						Quote(a, "That's your bed - yours and your partner's. I need one of my own.", 6);
+						return 0;
+					}
+				r.homeBed = spot->GetFormID();
+				Quote(a, "My own bed. Perfect - I'll take it.", 6);
+				spdlog::info("life: {} (friend) bed -> {:08X}", Name(a), r.homeBed);
+				return 1;
+			}
+			if (bedKind && !spot && r.friendMode) { Quote(a, "There's no bed here. Show me a real one.", 6); return 0; }
 			if (spot) (bedKind ? r.homeBed : r.homeKitchen) = spot->GetFormID();   // nothing near you: she keeps the one she found herself
 			Quote(a, bedKind ? (spot ? "Our bed… I like it." : "Here? Alright - I'll find a place to sleep here.") : (spot ? "A proper hearth. I'll cook for us." : "I'll make this my kitchen then."), 1);
 			spdlog::info("life: {} {} -> {:08X}", Name(a), what, spot ? spot->GetFormID() : 0);
@@ -232,10 +248,11 @@ namespace HB
 		}
 		if (what == "home_done") {
 			if (r.homeSetup != 1) return -1;
+			if (r.friendMode && !r.homeBed) { Quote(a, "Not yet - I still need a bed of my own. Show me one.", 6); return 0; }
 			r.homeSetup = 0;
 			r.lifeState = 3;
 			r.lastHomeGreet = Now();
-			Quote(a, "Then this is where I live now. With you.", 1);
+			Quote(a, r.friendMode ? "Then I live here now. Best housemates in Skyrim." : "Then this is where I live now. With you.", r.friendMode ? 6 : 1);
 			Face(a, "happy", 6);
 			r.aff = Clamp(r.aff + 3.0f, 0.0f, 100.0f);
 			spdlog::info("life: {} lives with you now (slot {}, bed {:08X}, kitchen {:08X}, keeps job {})", Name(a), r.resSlot, r.homeBed, r.homeKitchen, r.keepsJob);
@@ -266,6 +283,7 @@ namespace HB
 		}
 		if (what == "moveout") {
 			if (r.lifeState < 2) return -1;
+			if (r.stage >= kPartner && r.aff >= 50.0f) LegendeAct("heart_broken", 0.5f, a);   // (1.1) you sent your love out of your house
 			r.lifeState = 0; r.homeSetup = 0; r.resSlot = -1; r.homeCell = 0;
 			Quote(a, "I'll go back to my old place then. If that's what you want.", 2);
 			r.aff = Clamp(r.aff - 6.0f, 0.0f, 100.0f);
@@ -466,6 +484,15 @@ namespace HB
 		r.lastHomeGreet = Now();
 		if (gp > 0) StressAdd(-6.0f, Fill("{n} welcomes you home", a).c_str());
 		const auto t = GetTraits(a);
+		if (r.friendMode) {   // (1.1) a friend who lives with you: glad, not lovesick
+			static const std::vector<const char*> fv = { "Come to check on me at work? Good to see you.", "Ha! Spying on me? Grab a seat, I'm nearly done." };
+			static const std::vector<const char*> fb = { "Hey, you're back! The house is still standing.", "There you are. I saved you some stew.", "Back at last! You've got stories to tell, I can see it." };
+			const auto& pool = gp < 0 ? fv : fb;
+			Quote(a, pool[static_cast<std::size_t>(Rand01() * pool.size()) % pool.size()], 6);
+			Face(a, "smile", 5);
+			spdlog::info("{} (friend) greets you {}", Name(a), gp < 0 ? "at work" : "at home");
+			return true;
+		}
 		if (gp < 0) {
 			static const std::vector<const char*> visit = { "Love! You came to see me at work? That's so sweet.", "There you are - come to keep me company? Just don't scare off the customers.", "What a nice surprise. I'll be home at closing time, promise." };
 			Quote(a, visit[static_cast<std::size_t>(Rand01() * visit.size()) % visit.size()], 1);

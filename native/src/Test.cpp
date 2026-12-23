@@ -50,7 +50,7 @@ namespace HB
 			RE::FormID nearest = 0;
 			Main([&] {
 				std::scoped_lock l(Lock());
-				check(UI::Ready(), "Prisma views: " + UI::ViewState());
+				check(UI::Ready(), "UI views: " + UI::ViewState());
 				std::vector<std::pair<std::string, int>> parts;
 				const float charm = Charm(&parts);
 				std::string ps;

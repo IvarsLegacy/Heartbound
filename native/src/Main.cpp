@@ -65,6 +65,7 @@ namespace
 		const std::string k = Low(key);
 		if (k == "attraction") return Attraction(a);
 		if (k == "charm") return Charm();
+		if (k == "leads") return static_cast<float>(LeadsScene(a));   // (1.1) 1 they lead, 0 you, -1 OStim decides
 		auto r = FindRel(a->GetFormID());
 		if (!r) return 0;
 		if (k == "aff") return r->aff;
@@ -74,6 +75,12 @@ namespace
 		if (k == "affair") return r->affair ? 1.0f : 0.0f;
 		if (k == "libido") return static_cast<float>(GetTraits(a).libido);
 		if (k == "pers") return static_cast<float>(GetTraits(a).pers);
+		if (k == "stage") return static_cast<float>(r->stage);
+		if (k == "friend") return static_cast<float>(r->friendMode);   // (1.1) friendship
+		if (k == "flevel") return static_cast<float>(r->fLevel);
+		if (k == "bond") return r->fBond;
+		if (k == "fwb") return static_cast<float>(r->fwb);
+		if (k == "fmore") return static_cast<float>(r->fMore);
 		return 0;
 	}
 	std::int32_t PGetSetting(SFT*, RE::BSFixedString key) { return Cfg(Low(key).c_str()); }
@@ -135,6 +142,16 @@ namespace
 		if (stage >= 0) r.stage = stage;
 		r.secret = false; r.heartbroken = false; r.blockedUntil = -99.0; r.lastInit = -99.0; r.lastRejected = -99.0;
 		spdlog::info("TEST debug set {} aff {} desire {} stage {}", Name(a), aff, desire, r.stage);
+	}
+	void PDebugFriend(SFT*, RE::Actor* a, float bond)
+	{
+		if (!a) return;
+		std::scoped_lock l(Lock());
+		Rel& r = GetRel(a);
+		r.fBond = bond;
+		if (r.friendMode && r.fLevel < 3) r.fLevel = bond >= 70.0f ? 2 : bond >= 40.0f ? 1 : 0;
+		r.fLastAsk = -99.0; r.fLastMore = -99.0; r.fStrainUntil = -99.0; r.fLastAdvice = -99.0; r.lastInit = -99.0;
+		spdlog::info("TEST debug friend {} bond {} level {} mode {}", Name(a), bond, r.fLevel, r.friendMode);
 	}
 	void PDebugInitiative(SFT*, RE::Actor* a, RE::BSFixedString act)
 	{
@@ -365,7 +382,7 @@ namespace
 	{
 		const std::string k = Low(key);
 		std::string t;
-		if (k == "no_prisma") t = "Heartbound: Prisma UI is missing.";
+		if (k == "no_prisma") t = "Heartbound: Magelight UI or Prisma UI is missing.";
 		else if (k == "no_scene") t = "OStim found no suitable scene for this situation.";
 		else if (k == "no_dance") t = "No dance found. Install OBallroom Dancing for OStim Standalone and run Nemesis or Pandora.";
 		else if (k == "to_room") t = "{n} takes your hand and leads you upstairs...";
@@ -426,6 +443,7 @@ namespace
 		vm->RegisterFunction("SelfTest", S, PSelfTest);
 		vm->RegisterFunction("DebugSet", S, PDebugSet);
 		vm->RegisterFunction("DebugInitiative", S, PDebugInitiative);
+		vm->RegisterFunction("DebugFriend", S, PDebugFriend);
 		vm->RegisterFunction("OpenPerson", S, POpenPerson);
 		vm->RegisterFunction("OpenTalk", S, POpenTalk);
 		vm->RegisterFunction("HoldStarted", S, PHoldStarted);
@@ -549,7 +567,7 @@ using namespace std::literals;
 // one DLL for SE 1.5.97 and AE 1.6.x: all game addresses come from the Address Library (no fixed offsets),
 // version-dependent structs go through CommonLibSSE-NG's runtime accessors. VR is not supported (Prisma UI/OStim).
 SKSEPluginInfo(
-	.Version = { 1, 0, 0, 0 },
+	.Version = { 1, 1, 0, 0 },
 	.Name = "HerzensbandCore"sv,
 	.Author = "LencevioX"sv,
 	.SupportEmail = ""sv,

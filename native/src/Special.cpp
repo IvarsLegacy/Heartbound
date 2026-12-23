@@ -39,7 +39,7 @@ namespace HB
 				"You came back. You always come back for me, don't you?",
 				"You helped me when no one else would. I think I fell for you right then. I still do. Every day.",
 				nullptr },
-			{ 0x918E2, "Uthgerd the Unbroken", kProud, 4, 1, 60, 1, false,
+			{ 0x918E2, "Uthgerd the Unbroken", kDomineering, 4, 1, 60, 1, false,
 				"Back from the road? You look like you won. Good.",
 				"I've never lost a fight. But I lost this one. To you. Don't make me regret it.",
 				nullptr },

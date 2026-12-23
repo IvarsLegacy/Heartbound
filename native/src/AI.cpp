@@ -80,6 +80,9 @@ namespace HB::AI
 			SetBusy(true);
 			realCooldown[a->GetFormID()] = RealNow() + 150.0;
 			spdlog::info("initiative {} -> {}", Name(a), action);
+			if (Rel* cr = FindRel(a->GetFormID()); cr && GetTraits(a).pers == kClingy && std::string_view(action) != "cling_nerve") cr->clingAsks++;
+			if (Rel* lr = FindRel(a->GetFormID()); lr && std::string_view(action) == "love_say") lr->lastLoveSay = Now();
+			if (Rel* gr = FindRel(a->GetFormID()); gr && std::string_view(action) == "guilt_trip") gr->lastGuilt = Now();
 			if (std::string_view(action).starts_with("sit_")) sitDay[action] = static_cast<int>(Now());
 			SendEvent("HB_Initiative", action, num, a);
 		}
@@ -109,6 +112,8 @@ namespace HB::AI
 				if (auto it = realCooldown.find(a->GetFormID()); it != realCooldown.end() && it->second > RealNow()) continue;
 				// urgent ones first
 				if (r->neglected && r->stage >= kPartner) { r->reunionPending = false; Fire("neglect", a); return true; }
+				// (1.1) a friend comes back to "more than a friend" - face to face
+				if (r->friendMode && r->fMore == 1 && FriendMoreAnswer(a, *r)) { r->lastInit = now; realCooldown[a->GetFormID()] = RealNow() + 150.0; return true; }
 				if (r->reunionPending && r->stage >= kPartner) { Fire("reunion", a); return true; }
 				if (r->confrontPending && r->jeal >= 55) { Fire("confront", a); return true; }
 				// life together: an anniversary today, a forgotten one, a wish that was missed - she says it now
@@ -119,7 +124,18 @@ namespace HB::AI
 					}
 				}
 				if (r->heartbroken && r->stage < kPartner) continue;
-				if (now - r->lastInit < (GetTraits(a).pers == kInfatuated ? 0.7 : 1.5) / 24.0) continue;
+				// (1.1) someone who has come to like you asks by {himself}: "friends?" - only if {he} isn't hoping for more
+				if (!r->friendMode && r->stage < kPartner && !r->affair && !r->secret && r->fBond >= 35.0f && r->aff >= 30.0f && r->fear < 15.0f &&
+					now - r->fLastAsk > 3.0 && now - r->lastInit > 0.5 && !(r->stage == kSmitten && InterestAllowed(a)) && !Spouse(a) &&
+					(r->fDeclinedBond < 0.0f || r->fBond >= r->fDeclinedBond + 15.0f))   // you said no: only once you've grown closer since
+					c.push_back({ a, "fr_npc_offer", 1.5f + r->fBond / 40.0f });
+				const bool leads = TakesLead(a);   // (1.1) Commanding: does not wait for you
+				const bool clingy = GetTraits(a).pers == kClingy;
+				// (1.1) Clingy: after ten times coming to you, {he} asks whether {he} gets on your nerves
+				if (clingy && r->clingAsks >= 10 && now >= r->clingQuietUntil && ((r->stage >= kSmitten && !r->secret) || r->friendMode)) { r->clingAsks = 0; Fire("cling_nerve", a); return true; }
+				if (clingy && now < r->clingQuietUntil && Rand01() < 0.7f) continue;   // you said "a little": {he} holds back
+				const int mine = GetTraits(a).pers;
+				if (now - r->lastInit < ((mine == kInfatuated || clingy) ? 0.7 : mine == kAloof ? 4.0 : leads ? 1.0 : 1.5) / 24.0) continue;   // (1.1) Aloof: rarely comes to you
 				// a secret crush: little signs, then one day the confession
 				if (r->secret && r->stage == kSmitten) {
 					const float sb = 0.5f + r->desire / 80.0f;
@@ -131,13 +147,13 @@ namespace HB::AI
 						c.push_back({ a, "confess", (2.0f + (r->jeal >= 30 ? 2.0f : 0.0f)) * sb });
 					continue;
 				}
-				if (r->stage < Cfg("initMinStage")) continue;
+				if (r->stage < Cfg("initMinStage") && !r->friendMode) continue;   // (1.1) friends you agreed on come to you anyway
 				{
 					// her husband is close by: just a secret glance, nothing more
 					RE::Actor* sn = nullptr;
 					if (Spouse(a, &sn) && sn) { c.push_back({ a, "smile", 1.0f }); continue; }
 				}
-				const float base = 0.5f + (r->aff + r->desire) / 120.0f;
+				const float base = (0.5f + (r->aff + r->desire) / 120.0f) * (leads ? 1.4f : 1.0f);
 				const bool interested = InterestAllowed(a);
 				// situations: the place and the moment make the request
 				{
@@ -156,30 +172,58 @@ namespace HB::AI
 					if (r->stage >= kPartner && StressLevel() >= 65.0f) use("sit_comfort", 9.0f);  // you look worn out: she comes to hold you
 					if (cell && cell->GetFormID() == 0x16BD7 && r->stage == kPartner) use("sit_mara", 12.0f);
 				}
-				c.push_back({ a, "smile", 2.0f * base });
+				// (1.1) friends: an honest word about your love life, a wingman's hint - and with the best friend, more if you both agreed
+				if (r->friendMode) {
+					if (now - r->fLastAdvice > 1.0 && InReach(a, 300.0f) && !FriendAdvice(a, true).empty()) c.push_back({ a, "fr_advice", 3.0f * base });
+					// rarely: the best friend asks whether you'd like to - you may say yes (and stay friends) or keep it as it is
+					if (!r->fwb && r->fLevel >= 3 && Cfg("initSex") && r->initSexAllowed && (interior || night) && now - r->fLastAsk > 7.0 && OrientationFits(a))
+						c.push_back({ a, "fr_plus_ask", 0.35f * base * (GetTraits(a).libido / 50.0f) });
+					if (r->fwb && Cfg("initSex") && r->initSexAllowed && (interior || night) && now - r->lastIntimate > 1.5 && now - r->lastRejected > 1.0)
+						c.push_back({ a, "sex", 1.2f * base * (night ? 1.6f : 1.0f) });
+				}
+				// (1.1) Clingy: "do you still love me?" - often
+				if (clingy && ((r->stage >= kSmitten && !r->secret) || r->friendMode)) c.push_back({ a, "cling_ask", 3.5f * base });
+				// (1.1) a partner just comes to say it - "I love you" - nothing to choose, one button
+				if (r->stage >= kPartner && !r->friendMode && !r->heartbroken && r->aff >= 50.0f && now - r->lastLoveSay > (mine == kAloof ? 6.0 : 1.0)) {
+					const float lw = mine == kRomantic || mine == kDevoted || mine == kClingy ? 2.0f : mine == kAloof ? 0.4f : mine == kDomineering ? 0.3f : 1.0f;
+					c.push_back({ a, "love_say", lw * base });
+				}
+				// (1.1) Guilt: you said no, missed a wish, hurt {him}, or {he} is unhappy - "No, it's fine… I'm not important anyway."
+				if (mine == kGuilt && r->stage >= kSmitten && !r->secret && !r->friendMode && now - r->lastGuilt > 1.0 &&
+					(now - r->lastDeclined < 1.0 || r->wishMissed || now - r->lastHurt < 2.0 || (r->stage >= kPartner && r->content < 40.0f)))
+					c.push_back({ a, "guilt_trip", (3.0f + std::min(r->guiltWins, 6) * 0.5f) * base });
+				const bool demands = GetTraits(a).pers == kDomineering;   // (1.1) she does not court you - she expects
+				c.push_back({ a, "smile", (demands ? 0.6f : 2.0f) * base });
+				if (demands && r->stage >= kSmitten && now - r->lastClaim > 0.5 && now - r->lastRejected > 0.5) c.push_back({ a, "summon", 2.5f * base });
 				if (r->stage >= kPartner && !r->heartbroken) c.push_back({ a, "life", 3.0f * base });   // everyday words, wishes
-				if (r->stage >= kFriend) c.push_back({ a, "hug", 3.0f * base });
-				if (r->stage >= kSmitten || r->affair) {
+				if (r->stage >= kFriend && !demands) c.push_back({ a, "hug", 3.0f * base });
+				if ((r->stage >= kSmitten || r->affair) && !demands) {
 					const int pers = GetTraits(a).pers;
-					c.push_back({ a, "hands", 1.6f * base * (pers == kShy ? 2.0f : pers == kRomantic ? 1.4f : 1.0f) });
+					c.push_back({ a, "hands", 1.6f * base * (pers == kShy ? 2.0f : pers == kClingy ? 2.4f : pers == kRomantic ? 1.4f : 1.0f) });   // (1.1) Clingy: "may I hold your hand?"
 					c.push_back({ a, "embrace", 1.8f * base * (pers == kDevoted || pers == kRomantic ? 1.6f : 1.0f) });
-					if (r->stage >= kPartner && pers != kProud && pers != kShy && UI::FreeRoom(a) >= 90.0f)   // no room: she doesn't ask
+					if (r->stage >= kPartner && pers != kProud && pers != kShy && !leads && UI::FreeRoom(a) >= 90.0f)   // no room: she doesn't ask
 						c.push_back({ a, "carry", 0.9f * base * (pers == kPlayful || pers == kBold ? 1.6f : 1.0f) });
 					if (pers == kShy && now - flowerAt[a->GetFormID()] > 2.0) c.push_back({ a, "flower", 1.0f * base });
 				}
-				if (interested && r->stage >= Cfg("minStageKiss")) c.push_back({ a, "kiss", (3.0f + r->desire / 25.0f) * base });
-				if (Cfg("initGifts") && r->stage >= kPartner && now - r->lastNpcGift > 1.5) c.push_back({ a, "gift", 1.2f * base });
+				if (interested && r->stage >= Cfg("minStageKiss")) c.push_back({ a, "kiss", (3.0f + r->desire / 25.0f) * base * (leads ? 1.5f : 1.0f) });
+				// (1.1) the ones who lead make it official themselves - they ask you to be theirs, and later for your hand
+				if (leads && interested && !r->affair && now - r->lastClaim > 3.0 && now - r->lastRejected > 1.0) {
+					if (r->stage == kSmitten && r->aff >= 55) c.push_back({ a, "claim", 2.0f * base });
+					else if (r->stage == kPartner && r->aff >= 75 && r->trust >= 50 && now - r->lastPropose > 3.0) c.push_back({ a, "npc_propose", 1.5f * base });
+				}
+
+				if (Cfg("initGifts") && r->stage >= kPartner && now - r->lastNpcGift > (demands ? 6.0 : 1.5)) c.push_back({ a, "gift", 1.2f * base });
 				if (Cfg("initSex") && r->initSexAllowed && interested && r->stage >= Cfg("minStageSex") && r->desire >= 55)
 					c.push_back({ a, "sex", (r->desire - 45.0f) / 12.0f * (night ? 2.0f : 0.7f) * (interior ? 1.4f : 1.0f) * base });
 				{
 					// the bold ones do not ask with words: she undresses in front of you and waits
 					const int pers = GetTraits(a).pers;
-					const bool forward = pers == kBold || pers == kPassionate || pers == kPlayful;
+					const bool forward = pers == kBold || pers == kPassionate || pers == kPlayful || pers == kCommanding || pers == kDomineering;
 					if (forward && Cfg("initSex") && r->initSexAllowed && interested && r->desire >= 60 && r->stage >= kSmitten && (interior || night) && now - r->lastRejected > 1.0)
 						c.push_back({ a, "strip", (r->desire - 50.0f) / 20.0f * (pers == kBold ? 1.5f : 0.7f) * (night ? 1.6f : 1.0f) * base });
 				}
 				if (Cfg("affairs") && interested && r->stage >= kSmitten && !g_rdv.active && now >= r->blockedUntil && hour >= 11 && hour < 19 && now - r->lastRejected > 1.0)
-					c.push_back({ a, "date_invite", 0.5f * base });
+					c.push_back({ a, "date_invite", 0.5f * base * (leads ? 3.0f : 1.0f) });
 			}
 			if (c.empty()) return false;
 			for (auto& x : c) x.w *= GetLegendeMod(x.a).initiative;   // reputation (Legende): some seek you out more, some less
@@ -217,6 +261,12 @@ namespace HB::AI
 					SendEvent("HB_Initiative", "flower", 0, x.a);
 					return true;
 				}
+				if (std::string_view(x.act) == "fr_advice") {
+					Rel& r = GetRel(x.a);
+					r.lastInit = now;
+					realCooldown[x.a->GetFormID()] = RealNow() + 150.0;
+					return !FriendAdvice(x.a, false).empty();
+				}
 				if (std::string_view(x.act) == "life") {
 					Rel& r = GetRel(x.a);
 					if (!BondMoment(x.a, r)) return false;
@@ -232,8 +282,11 @@ namespace HB::AI
 					static const std::vector<const char*> pool = {
 						"{n} gives you a loving smile.", "{n} glances over at you and blushes a little.", "{n} winks at you.",
 						"You catch {n} gazing at you." };
-					Narrate(Pick(pool), x.a, 1);
-					Face(x.a, "love", 5);
+					static const std::vector<const char*> friendly = {   // (1.1) a friend's look: warm, not in love
+						"{n} grins at you from across the room.", "{n} raises a hand and nods to you.", "{n} catches your eye and laughs.",
+						"{n} gives you a friendly nod." };
+					Narrate(Pick(r.friendMode ? friendly : pool), x.a, r.friendMode ? 6 : 1);
+					Face(x.a, r.friendMode ? "smile" : "love", 5);
 					SendEvent("HB_Initiative", "glance", 0, x.a);
 					return true;
 				}
@@ -489,10 +542,12 @@ namespace HB::AI
 			if (fear <= -5.0f || (r && r->fear >= 20.0f)) sym = "fear";
 			else if (att >= 72.0f) sym = "hearts";
 			else if (att >= 58.0f) sym = "heart";
+			else if (FriendlyOnly(a) && Likeability(a) >= 62.0f) sym = "fheart";   // (1.1) not drawn to you that way - but likes you: a blue heart
 			else if (style <= -4.0f || (InterestAllowed(a) && att <= 12.0f)) sym = "disgust";   // she really dislikes what she sees
 			if (!sym || (std::rand() % 100) >= 70) continue;
 			spdlog::info("pass-by: {} {} (attraction {:.0f}, style {:.1f}, fear {:.1f})", Name(a), sym, att, style, fear);
 			UI::EmoteSym(a, sym);
+			if (std::string_view(sym) == "fheart") { std::scoped_lock l(Lock()); FriendCare(a, GetRel(a), "passby", 1); }
 			lastAny = t;
 			return;   // one at a time
 		}
@@ -533,13 +588,17 @@ namespace HB::AI
 			if (!r) continue;
 			r->lastSeen = now;
 			SpecialSync(a, *r);
+			LegendeHearStories(a, *r, 0.25, false);   // (1.1) rumours reach the people around you too - every few hours
 			if (married && r->stage < kMarried && a->IsInFaction(married)) {
 				r->stage = kMarried;
 				Toast(Fill("♥ You are married. {n} is yours now.", a), 4);
 			}
-			// Skyrim's own relationship rank follows the bond (friend 1, in love 2, partner 3, engaged/married 4 = lover)
+			// became lovers in Amorous Adventures since Heartbound met them: partners here too (once)
+			if (AmorousImport(a, *r)) Toast(Fill("♥ {n} is your partner now.", a), 4);
+			// Skyrim's own relationship rank follows the bond: friend 1, in love 2, partner / engaged / married 4 = lover;
+			// (1.1) friends in Heartbound's friendship: friend and good friend 1, close friend 2 (confidant), best friend 3 (ally) - never lover
 			{
-				int rank = r->stage >= kEngaged ? 4 : r->stage >= kPartner ? 3 : r->stage >= kSmitten ? 2 : r->stage >= kFriend ? 1 : 0;
+				int rank = r->friendMode ? FriendRank(*r) : r->stage >= kPartner ? 4 : r->stage >= kSmitten ? 2 : r->stage >= kFriend ? 1 : 0;
 				int down = 0;
 				if (r->movedOn || (r->heartbroken && r->stage < kPartner)) { rank = std::min(rank, 1); down = 1; }
 				const int code = rank * 2 + down;

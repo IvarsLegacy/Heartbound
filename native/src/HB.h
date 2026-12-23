@@ -47,7 +47,14 @@ namespace HB
 		kDevoted,
 		kBold,         // forward, takes what she wants
 		kInfatuated,   // hopelessly smitten - keeps trying, again and again
-		kPersCount
+		kCommanding,   // (1.1) takes the lead: makes the first move, asks you out, proposes to you, leads in bed
+		kDomineering,  // (1.1) dominant and demanding: does not court you - expects to be courted, admired and obeyed
+		kClingy,       // (1.1) needs to hear it, again and again: "do you still love me?" - and now and then "I'm not getting on your nerves, am I?"
+		kFickle,       // (1.1) falls fast - and loses interest just as fast when it gets dull; keep it exciting
+		kAloof,        // (1.1) cool and distant: slow to thaw, rarely says it - but once {he} lets you in, utterly loyal
+		kGuilt,        // (1.1) makes you feel guilty: "No, it's fine... I'm not important anyway."
+		kPersCount,
+		kPersRandom = kCommanding   // the dice pick among the first eight (unchanged since 1.0); Commanding comes from Proud/Bold and fixed profiles
 	};
 	enum GiftCat : int
 	{
@@ -178,6 +185,33 @@ namespace HB
 		float fear = 0.0f;                  // you hit her: 0..100, fades only very slowly - not to be fixed with a gift
 		double lastHit = -99.0;
 		std::int32_t hits = 0;
+		std::int32_t leadOverride = -1;     // (1.1) who leads: -1 by nature, 0 you, 1 they
+		double lastClaim = -99.0;           // (1.1) Commanding: when they last asked to make it official / proposed
+		std::int32_t aaImported = 0;        // (1.1) taken over once as your lover from Amorous Adventures
+		// (1.1) friendship - its own system: agreed by both, out of the romance (romance values frozen, not lost)
+		std::int32_t friendMode = 0;        // 1 = you agreed to be friends
+		std::int32_t fLevel = 0;            // 0 friend, 1 good friend, 2 close friend, 3 best friend
+		float fBond = 0.0f;                 // friendship 0..100
+		float fFrozenDesire = 0.0f;         // desire when the friendship began - back if it turns into more
+		std::int32_t fwb = 0;               // best friends with benefits (both wanted it)
+		std::int32_t fMore = 0;             // 1 = "let's talk another time" - {he} comes back to it
+		double fMoreDay = -99.0;            // when {he} brings it up
+		double fLastMore = -99.0;           // last "maybe you're more than a friend"
+		double fStrainUntil = -99.0;        // the friendship is strained until then
+		double fLastAsk = -99.0;            // last friendship offer / best-friend question
+		double fLastAdvice = -99.0;         // last piece of advice / wingman word
+		double fLastCare = -99.0;           // last time the friendship grew today
+		float fCareToday = 0.0f;
+		float fDeclinedBond = -1.0f;        // you said no when {he} asked "friends?": only after the friendship grows again will {he} ask again
+		std::int32_t clingAsks = 0;         // (1.1) Clingy: how often {he} came to you since {he} last asked whether {he} gets on your nerves
+		double clingQuietUntil = -99.0;     // you said "a little": {he} tries to give you space until then
+		double lastLoveSay = -99.0;         // (1.1) "I just wanted to say: I love you"
+		double lastNovel = -99.0;           // (1.1) Fickle: when you last did something new and exciting together
+		bool fickleBored = false;           // (1.1) Fickle: {he} has noticed it's getting dull
+		double lastDeclined = -99.0;        // (1.1) when you last said no to something {he} asked
+		double lastGuilt = -99.0;           // (1.1) Guilt: when {he} last made you feel guilty
+		std::int32_t guiltWins = 0;         // (1.1) Guilt: how often it worked - {he} learns
+		std::uint8_t pers11 = 0;            // 1 = met in 1.1 or later (may have a new personality); 0/2 = known from a 1.0 save: keeps {his} 1.0 personality
 	};
 	static_assert(std::is_trivially_copyable_v<Rel>);
 
@@ -283,6 +317,22 @@ namespace HB
 	std::string Name(RE::Actor* a);
 	bool IsRomanceable(RE::Actor* a);        // adult humanoid NPC, alive, not the player
 	bool InterestAllowed(RE::Actor* a);      // settings + the NPC's own orientation
+	bool AmorousImport(RE::Actor* a, Rel& r);   // (1.1) Amorous Adventures lover -> Heartbound partner, once; true if taken over
+	// (1.1) friendship (Friend.cpp)
+	bool OrientationFits(RE::Actor* a);          // settings + {his} orientation, without the friendship / partner rules
+	const char* FriendLevelName(int level);
+	int BestFriendCount();
+	int FriendEval(RE::Actor* a, const Rel& r, const std::string& act, std::string& why);   // chance for fr_* (why = reason it can't be done)
+	int FriendApply(RE::Actor* a, Rel& r, const std::string& act, bool ok);              // effects of fr_*
+	void FriendCare(RE::Actor* a, Rel& r, const std::string& act, int result);           // time together lets it grow
+	void FriendDaily(RE::Actor* a, Rel& r, double absent);
+	bool FriendMoreAnswer(RE::Actor* a, Rel& r);                                          // {he} comes back to "more than a friend"
+	std::string FriendAdvice(RE::Actor* friendActor, bool dry);                          // an honest word about your love life
+	int FriendRank(const Rel& r);                                                          // Skyrim relationship rank for a friend
+	float Likeability(RE::Actor* a);                                                       // how much {he} likes you as a person (not romantically), 0..100
+	bool FriendlyOnly(RE::Actor* a);                                                       // {he} can like you, but not romantically: blue hearts
+	void FriendStart(RE::Actor* a, Rel& r);                                                // you agreed - friends from now on
+	void FriendNpcOfferAnswer(RE::Actor* a, Rel& r, const std::string& ans);              // {he} asked "friends?"
 	float Attraction(RE::Actor* a);          // 0..100, how much this NPC is drawn to the player
 	float Charm(std::vector<std::pair<std::string, int>>* parts = nullptr);
 	// how fearsome you look, Fable-style (Presence.cpp)
@@ -357,6 +407,8 @@ namespace HB
 	int PartnerCount();
 	const char* StageName(int stage, bool female);
 	const char* PersName(int pers);
+	int LeadsScene(RE::Actor* a);   // 1 they lead, 0 you lead, -1 OStim decides
+	bool TakesLead(RE::Actor* a);   // Commanding (or set to lead on their page)
 	void LoadVoicePacks();                                    // SKSE/Plugins/Herzensband/Voices/*.json
 	const char* VoicePackByType(RE::FormID voiceType);        // a pack that lists this voice type
 	const char* VoicePackFallback(bool female, int pers);     // a pack for this sex (and personality)
@@ -386,7 +438,7 @@ namespace HB
 	void RevertAll();
 
 	// Legende (optional): reputation in, relationship events out
-	struct LegendeMod { float charm = 0, attraction = 0, initiative = 1, aff0 = 0, trust0 = 0, weight = 0; bool valid = false; };
+	struct LegendeMod { float charm = 0, attraction = 0, initiative = 1, aff0 = 0, trust0 = 0, weight = 0, friendliness = 0; bool valid = false; };
 	bool LegendeLoaded();
 	LegendeMod GetLegendeMod(RE::Actor* a);
 	void LegendeFirstMeeting(RE::Actor* a, Rel& r);
@@ -394,12 +446,18 @@ namespace HB
 	void LegendeInfidelity(RE::Actor* betrayed, RE::Actor* other, bool seen);
 	void LegendeTick();
 	void LegendeReset();
+	// (1.1) rumours about your love life, both ways: what you do goes to Legende, what people have heard comes back
+	void LegendeAct(const char* act, float amount, RE::Actor* about);                     // partner_mistreated, heart_broken, devoted_partner, friend_betrayed
+	void LegendeHearStories(RE::Actor* a, Rel& r, double minDays, bool quiet);            // stories this person knows - each one counts once
+	void LegendeSaveStories(SKSE::SerializationInterface* s);
+	void LegendeLoadStories(SKSE::SerializationInterface* s);
 	void AddJealousy(RE::Actor* partner, float amount);
 
 	// ------------------------------------------------------------------ outputs
 	void Toast(const std::string& text, int kind = 0);   // 0 info, 1 love, 2 hurt, 3 jealous, 4 stage, 5 quote
 	void Narrate(const std::string& raw, RE::Actor* a, int kind);
-	void Speak(RE::Actor* a, const std::string& text);
+	float Speak(RE::Actor* a, const std::string& text);   // seconds the line lasts (0 = no recording)
+	void StopSpeech(RE::Actor* a);                         // she breaks off: her line and her lips stop
 	void Quote(RE::Actor* a, const std::string& text, int kind = 5);
 	void Say(RE::Actor* a, const std::string& key);
 	std::string GameStr(const char* s);

@@ -71,6 +71,30 @@ namespace HB
 		const std::vector<const char*> kWishDone = {
 			"You remembered. You actually remembered. Come here.", "That's exactly what I wanted. You know me so well.",
 			"You listen to me. Do you know how rare that is?" };
+		// (1.1) Domineering: the same wishes, as demands
+		const char* DemandText(int kind, int cat)
+		{
+			switch (kind) {
+			case kWishGift:
+				switch (cat) {
+				case 0: return "I want jewelry. Something worthy of me - not some trinket from a market stall.";
+				case 1: return "Flowers. Fresh ones. A pity I have to tell you.";
+				case 2: return "Bring me something good to eat. The best you can find. I'll know if it isn't.";
+				case 3: return "I'm bored. Bring me a book. A good one.";
+				case 4: return "My blade is a disgrace. Bring me a proper one.";
+				case 5: return "I need something new to wear. Something that does me justice.";
+				default: return "Bring me potions. Good ones. I won't ask twice.";
+				}
+			case kWishDinner: return "You'll take me out to dinner. Soon. Somewhere worthy of me.";
+			case kWishTime: return "You'll stay with me for a while. No running off. Your errands can wait - I can't.";
+			case kWishNight: return "You'll spend the night with me. Tonight, or tomorrow. I'm not asking.";
+			default: return "";
+			}
+		}
+		const std::vector<const char*> kDemandMissed = {
+			"I told you what I wanted. You ignored me. Don't you ever do that again.",
+			"One thing. I asked for ONE thing. Do you think I'm someone you can forget?",
+			"You disappoint me. I don't forget disappointments." };
 		const std::vector<const char*> kWishMissed = {
 			"I asked you for one small thing. Never mind. It doesn't matter.", "You forgot, didn't you? ...It's fine. I'm fine.",
 			"I suppose you had more important things to do." };
@@ -144,7 +168,7 @@ namespace HB
 		// wishes: fulfilled by now? missed?
 		if (r.wishKind != kNoWish) {
 			if (Fulfilled(r)) WishDone(a, r);
-			else if (day > r.wishUntil) { r.wishKind = kNoWish; r.wishMissed = true; Mod(r.content, -6); }
+			else if (day > r.wishUntil) { r.wishKind = kNoWish; r.wishMissed = true; Mod(r.content, a && GetTraits(a).pers == kDomineering ? -12.0f : -6.0f); }
 		}
 		// anniversary missed (no gift on the day)
 		if (r.annivDay >= 0 && day > r.annivDay + 0.99 && !r.annivGift) { r.annivForgot = true; r.annivDay = -1; Mod(r.content, -4); }
@@ -257,21 +281,33 @@ namespace HB
 		const int months = static_cast<int>((now - r.partnerSince) / 30.0);
 		if (months >= 1 && months > r.annivDone) {
 			r.annivDone = months; r.annivDay = today; r.annivGift = false;
+			LegendeAct("devoted_partner", months % 12 == 0 ? 1.0f : 0.5f, a);   // (1.1) a good rumour: you stay true
 			Speak3(a, kAnniv, 1, "love");
 			Toast(Fill("♥ Today is your anniversary with {n}. A gift would mean a lot.", a), 4);
 			return true;
 		}
 		if (r.annivForgot) { r.annivForgot = false; Speak3(a, kAnnivForgot, 2, "sad"); return true; }
 		if (Household(a, r)) return true;
-		if (r.wishMissed) { r.wishMissed = false; Speak3(a, kWishMissed, 2, "sad"); return true; }
+		const bool demands = GetTraits(a).pers == kDomineering;   // (1.1) she doesn't wish - she demands, more often, and remembers when you fail
+		if (r.wishMissed) {
+			r.wishMissed = false;
+			if (demands) { Mod(r.aff, -3); Speak3(a, kDemandMissed, 2, "angry"); } else Speak3(a, kWishMissed, 2, "sad");
+			return true;
+		}
 		// a new wish every few days
-		if (r.wishKind == kNoWish && now - r.lastWish > 5.0 + Rand01() * 4.0) {
+		if (r.wishKind == kNoWish && now - r.lastWish > (demands ? 2.5 + Rand01() * 2.0 : 5.0 + Rand01() * 4.0)) {
 			r.lastWish = now;
 			const float roll = Rand01();
 			r.wishKind = roll < 0.45f ? kWishGift : roll < 0.65f ? kWishDinner : roll < 0.85f ? kWishTime : kWishNight;
 			r.wishCat = GetTraits(a).likes;
 			r.wishBase = r.wishKind == kWishDinner ? static_cast<float>(r.meetings) : r.wishKind == kWishTime ? r.together : static_cast<float>(r.nights);
-			r.wishUntil = now + 3.0;
+			r.wishUntil = now + (demands ? 2.0 : 3.0);
+			if (demands) {
+				Quote(a, DemandText(r.wishKind, r.wishCat), 1);
+				Face(a, "annoyed", 4);
+				Toast(Fill("{n} demands something of you - see {his} page.", a), 0);
+				return true;
+			}
 			// the women's lines are recorded word for word - a man gets his own wording for the one that only fits a woman
 			Quote(a, (!IsFemale(a) && r.wishKind == kWishGift && r.wishCat == 0)
 				? "You know what would make me happy? Something fine to wear. A ring, a good belt... I'm not picky. Well, a little."
