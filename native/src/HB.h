@@ -483,6 +483,10 @@ namespace HB
 		void EmoteSym(RE::Actor* a, const char* sym);   // heart, hearts, broken, cloud, question, disgust, fear   // quick dialogue (hold Activate)
 		void CloseMenu();
 		bool MenuOpen();
+		// (1.1) Skyrim's dialogue opened / closed: right after the quick dialogue opened it is the release of the same
+		// Activate press slipping through (another mod got around the block) - Heartbound closes it and keeps its own
+		bool SkyrimDialogueOpened(RE::Actor* a);
+		void SkyrimDialogueClosed();
 		bool PromptOpen();
 		bool Ask(RE::Actor* a, const std::string& action);   // false: no prompt needed (auto)
 		void Emote(RE::Actor* a, const char* mood);

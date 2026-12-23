@@ -555,6 +555,8 @@ namespace HB::UI
 		bool talkSession = false;
 		bool talkActed = false;
 		bool activateHoldFired = false;   // the long press opened our dialogue
+		std::chrono::steady_clock::time_point talkOpenedAt{};   // (1.1) when the quick dialogue opened
+		RE::FormID talkReopen = 0;                               // (1.1) Skyrim's dialogue slipped in: open ours again once it is gone
 		bool activateNeedsPress = false;  // after our menu closed: only a fresh press of Activate counts again
 
 		// ---- dialogue camera: like Skyrim's own conversation view - you turn to her, the camera moves in close
@@ -1032,6 +1034,7 @@ namespace HB::UI
 		person = a->GetFormID();
 		talkSession = true;
 		talkHeld = a->GetFormID();
+		talkOpenedAt = std::chrono::steady_clock::now();
 		SendEvent("HB_Initiative", "talk_hold", 0.0f, a);
 		RE::FormID id = a->GetFormID();
 		SKSE::GetTaskInterface()->AddTask([id] {
@@ -1048,6 +1051,31 @@ namespace HB::UI
 			DialogCamStart(t);
 		});
 		Open();
+	}
+
+	bool SkyrimDialogueOpened(RE::Actor* a)
+	{
+		const auto since = std::chrono::duration<double>(std::chrono::steady_clock::now() - talkOpenedAt).count();
+		if (!a || since > 1.5 || a->GetFormID() != talkHeld && a->GetFormID() != person) return false;
+		spdlog::warn("skyrim dialogue opened with {} {:.2f} s after the quick dialogue - the Activate release slipped through, closing it", Name(a), since);
+		talkReopen = a->GetFormID();
+		talkOpenedAt = {};   // once per hold
+		if (auto q = RE::UIMessageQueue::GetSingleton()) q->AddMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+		return true;
+	}
+
+	void SkyrimDialogueClosed()
+	{
+		const RE::FormID id = talkReopen;
+		talkReopen = 0;
+		if (!id) return;
+		SKSE::GetTaskInterface()->AddUITask([id] {
+			auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!a) return;
+			if (menuOpen) { BlockActivate(true); spdlog::info("quick dialogue with {} stayed open", Name(a)); return; }
+			spdlog::info("quick dialogue with {} opened again", Name(a));
+			OpenTalk(a);
+		});
 	}
 
 	void OpenPerson(RE::Actor* a)

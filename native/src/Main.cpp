@@ -505,11 +505,13 @@ namespace
 		std::unordered_map<RE::FormID, int> stockedDay;
 		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* ev, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 		{
-			if (!ev || !ev->opening || ev->menuName != RE::DialogueMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
+			if (!ev || ev->menuName != RE::DialogueMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
+			if (!ev->opening) { UI::SkyrimDialogueClosed(); return RE::BSEventNotifyControl::kContinue; }
 			try {
 				auto mtm = RE::MenuTopicManager::GetSingleton();
 				auto ref = mtm ? mtm->speaker.get() : nullptr;
 				auto a = ref ? ref->As<RE::Actor>() : nullptr;
+				if (UI::SkyrimDialogueOpened(a)) return RE::BSEventNotifyControl::kContinue;   // (1.1) not a real "Talk"
 				// who Skyrim's own dialogue is with - a Heartbound person or anyone else (a gate guard's "Halt!") - for the tests
 				spdlog::info("skyrim dialogue opened with {} ({:08X}) - heartbound person {}", a ? Name(a) : "?", a ? a->GetFormID() : 0, a && FindRel(a->GetFormID()) != nullptr);
 				auto vf = a ? a->GetVendorFaction() : nullptr;
