@@ -91,7 +91,7 @@ namespace HB
 		r.fLastAsk = Now();
 		r.fDeclinedBond = -1.0f;
 		Face(a, "smile", 5);
-		Toast(Fill(std::string("{n} and you are friends now - ") + FriendLevelName(r.fLevel) + ".", a), 6);
+		Toast(Fill(Tf("{n} and you are friends now - {0}.", { Tr(FriendLevelName(r.fLevel)) }), a), 6);
 		FriendEvent(a, "friends", r.fLevel);
 		spdlog::info("friendship: {} agreed (bond {:.0f}, frozen desire {:.0f})", Name(a), r.fBond, r.fFrozenDesire);
 	}

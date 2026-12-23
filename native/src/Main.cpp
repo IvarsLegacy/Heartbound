@@ -13,7 +13,7 @@ namespace HB
 		// (1.1) prepared for removal: nothing goes out any more - not to our scripts, not to Legende or other mods
 		// (only the menu's own "switch back on" still reaches the script)
 		if (HBOff() && std::string_view(name) != "HB_Action") return;
-		const std::string n = name, s = str;
+		const std::string n = name, s = n == "HB_Notify" ? Tr(str) : str;   // (1.2) notes on screen in the player's language
 		auto send = [n, s, num, sender, src] {
 			SKSE::ModCallbackEvent ev{ n.c_str(), s.c_str(), num, sender };
 			src->SendEvent(&ev);
@@ -97,6 +97,7 @@ namespace
 	}
 	void PSetOff(SFT*, bool off) { HBSetOff(off); }
 	bool PIsOff(SFT*) { return HBOff(); }
+	RE::BSFixedString PTr(SFT*, RE::BSFixedString s) { return Tr(s.c_str()).c_str(); }   // (1.2) script texts translated
 	std::vector<RE::Actor*> PKnownActors(SFT*) { return KnownActors(); }
 	std::vector<RE::Actor*> PGetBedPartners(SFT*)
 	{
@@ -138,6 +139,26 @@ namespace
 	bool PInterested(SFT*, RE::Actor* a) { return a && InterestAllowed(a); }
 	void POpenMenu(SFT*) { UI::OpenMain(); }
 	void PSelfTest(SFT*, std::int32_t scene) { StartSelfTest(scene); }
+	// (1.2) test: every menu page built in the loaded language - texts that still show in English go to the log
+	void PDebugQuiet(SFT*, RE::Actor* a) { spdlog::info("quiet check: {}", AI::QuietReport(a)); }
+	void PDebugLangScan(SFT*, RE::Actor* a)
+	{
+		const RE::FormID who = a ? a->GetFormID() : 0;
+		SKSE::GetTaskInterface()->AddTask([who] {
+			std::vector<std::string> pages = { "main", "people", "gestures", "settings", "help", "outfit", "scenes" };
+			for (auto& d : SettingDefs())
+				if (std::string c = std::string("cat:") + d.cat; std::string_view(d.cat) != "MCM" && std::ranges::find(pages, c) == pages.end()) pages.push_back(c);
+			std::set<std::string> seen;
+			auto scan = [&](const std::string& pg, RE::FormID id) {
+				for (auto& l : LangLeftovers(UI::DebugPage(pg, id)))
+					if (seen.insert(l).second) spdlog::info("lang leftover [{}] {}", pg, l);
+			};
+			for (auto& pg : pages) scan(pg, 0);
+			if (who)
+				for (auto pg : { "person", "talk", "talk:aff", "talk:out", "talk:future" }) scan(pg, who);
+			spdlog::info("lang scan ({}, {} translated texts): {} leftovers", LangName(), LangActive() ? "some" : "no", seen.size());
+		});
+	}
 	// test helpers (console / DevBench only)
 	void PDebugSet(SFT*, RE::Actor* a, float aff, float desire, std::int32_t stage)
 	{
@@ -447,6 +468,8 @@ namespace
 		vm->RegisterFunction("Interested", S, PInterested);
 		vm->RegisterFunction("OpenMenu", S, POpenMenu);
 		vm->RegisterFunction("SelfTest", S, PSelfTest);
+		vm->RegisterFunction("DebugLangScan", S, PDebugLangScan);
+		vm->RegisterFunction("DebugQuiet", S, PDebugQuiet);
 		vm->RegisterFunction("DebugSet", S, PDebugSet);
 		vm->RegisterFunction("DebugInitiative", S, PDebugInitiative);
 		vm->RegisterFunction("DebugFriend", S, PDebugFriend);
@@ -473,6 +496,7 @@ namespace
 		vm->RegisterFunction("WorkPackage", S, PWorkPackage);
 		vm->RegisterFunction("SetOff", S, PSetOff);
 		vm->RegisterFunction("IsOff", S, PIsOff);
+		vm->RegisterFunction("Tr", S, PTr);
 		vm->RegisterFunction("KnownActors", S, PKnownActors);
 		vm->RegisterFunction("LifeSpot", S, PLifeSpot);
 		vm->RegisterFunction("SnapToNavmesh", S, PSnapToNavmesh);
@@ -550,6 +574,7 @@ namespace
 	void OnMessage(SKSE::MessagingInterface::Message* m)
 	{
 		if (m->type == SKSE::MessagingInterface::kDataLoaded) {
+			LangLoad();
 			LoadSettings();
 			LoadSceneCatalog();
 			LoadWorkplaces();
@@ -561,7 +586,6 @@ namespace
 			if (auto im = RE::BSInputDeviceManager::GetSingleton()) im->AddEventSink(&g_input);
 			if (auto ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_menus);
 			AI::Start();
-			SpecialStaffFix();
 			spdlog::info("Herzensband ready");
 		} else if (m->type == SKSE::MessagingInterface::kPostLoadGame || m->type == SKSE::MessagingInterface::kNewGame) {
 			AI::SetBusy(false);

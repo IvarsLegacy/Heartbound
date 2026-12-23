@@ -45,6 +45,7 @@ namespace HB::AI
 			if (!st || st->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) return false;
 			if (st->IsBleedingOut() || st->IsSwimming() || a->IsOnMount()) return false;
 			if (InDialogueWith(a)) return false;
+			if (a->GetCurrentScene()) return false;   // (1.2) busy in a quest scene: never pull her out of it
 			return true;
 		}
 
@@ -52,10 +53,16 @@ namespace HB::AI
 		{
 			auto ui = RE::UI::GetSingleton();
 			if (!ui || ui->GameIsPaused()) return false;
+			// (1.2) quest conversations often go on line after line: keep still for a while after every dialogue
+			static auto lastTalk = std::chrono::steady_clock::time_point{};
+			const auto tnow = std::chrono::steady_clock::now();
+			if (ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME)) lastTalk = tnow;
+			if (lastTalk.time_since_epoch().count() && tnow - lastTalk < std::chrono::seconds(20)) return false;
 			for (auto m : { RE::DialogueMenu::MENU_NAME, RE::LoadingMenu::MENU_NAME, RE::MainMenu::MENU_NAME, RE::Console::MENU_NAME,
 					 RE::BarterMenu::MENU_NAME, RE::ContainerMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::FavoritesMenu::MENU_NAME,
 					 RE::SleepWaitMenu::MENU_NAME, RE::LockpickingMenu::MENU_NAME, RE::BookMenu::MENU_NAME })
 				if (ui->IsMenuOpen(m)) return false;
+			if (OverlayOpen()) return false;   // (1.2) OAR's editor and other overlay windows
 			return !UI::MenuOpen() && !UI::PromptOpen();
 		}
 
@@ -70,6 +77,9 @@ namespace HB::AI
 			if (Cfg("blockMounted") && p->IsOnMount()) return false;
 			if (Cfg("blockWeapon") && st->IsWeaponDrawn()) return false;
 			if (Cfg("blockSneak") && p->IsSneaking()) return false;
+			// (1.2) the player is part of a quest scene, or a quest has taken the controls (cutscene, credits, teleport)
+			if (p->GetCurrentScene()) return false;
+			if (auto cm = RE::ControlMap::GetSingleton(); cm && (!cm->IsMovementControlsEnabled() || !cm->IsActivateControlsEnabled())) return false;
 			return MenusClear();
 		}
 
@@ -521,6 +531,7 @@ namespace HB::AI
 	void PassBy(RE::PlayerCharacter* p)
 	{
 		if (!p || !Cfg("emotes") || busy) return;
+		if (!PlayerFree(true)) return;   // (1.2) not in a quest scene, cutscene or right after a conversation
 		auto ui = RE::UI::GetSingleton();
 		if (!ui || ui->GameIsPaused()) return;
 		static std::unordered_map<RE::FormID, double> seen;   // real seconds
@@ -573,6 +584,8 @@ namespace HB::AI
 	{
 		pending = false;
 		if (HBOff()) return;   // (1.1) prepared for removal: nothing happens any more
+		if (Cfg("paused")) return;   // (1.2) paused by the player (long quest conversations): nothing starts
+		if (OverlayOpen()) return;   // (1.2) an overlay window is open (OAR editor, OBody, other ImGui menus): the game is frozen, nothing starts
 		auto p = P();
 		if (!p || !p->Is3DLoaded()) return;
 		std::scoped_lock l(Lock());
@@ -584,11 +597,14 @@ namespace HB::AI
 		// who is around: remember, detect vanilla weddings
 		static auto married = RE::TESForm::LookupByID<RE::TESFaction>(0xC6472);
 		for (auto a : NearbyActors(3000.0f)) {
-			SpecialSpells(a);
 			Rel* r = FindRel(a->GetFormID());
-			if (!r) continue;
+			if (!r) {
+				// (1.2) never met in Heartbound, but your lover in Amorous Adventures / On Demand: taken over as your partner now
+				if (!AmorousLover(a) || a->IsDead() || a->IsChild()) continue;
+				r = &GetRel(a);
+				if (r->stage >= kPartner) Toast(Fill("♥ {n} is your partner now.", a), 4);
+			}
 			r->lastSeen = now;
-			SpecialSync(a, *r);
 			LegendeHearStories(a, *r, 0.25, false);   // (1.1) rumours reach the people around you too - every few hours
 			if (married && r->stage < kMarried && a->IsInFaction(married)) {
 				r->stage = kMarried;
@@ -596,6 +612,7 @@ namespace HB::AI
 			}
 			// became lovers in Amorous Adventures since Heartbound met them: partners here too (once)
 			if (AmorousImport(a, *r)) Toast(Fill("♥ {n} is your partner now.", a), 4);
+			OnDemandBreakup(a, *r);   // (1.2) you broke up in OStim On Demand: here too
 			// Skyrim's own relationship rank follows the bond: friend 1, in love 2, partner / engaged / married 4 = lover;
 			// (1.1) friends in Heartbound's friendship: friend and good friend 1, close friend 2 (confidant), best friend 3 (ally) - never lover
 			{
@@ -640,7 +657,6 @@ namespace HB::AI
 		lastFurniture = 0;
 
 		if (!PlayerFree(false)) return;
-		SpecialTick(now);
 		if (UI::PromptOpen()) return;
 		if (Cfg("initiative") && rn >= nextPartner) {
 			nextPartner = rn + FreqSeconds() * (0.7 + Rand01() * 0.6);
@@ -663,5 +679,22 @@ namespace HB::AI
 				else pending = false;
 			}
 		}).detach();
+	}
+
+	// (1.2) test: would Heartbound start something right now - and if not, why (quest scenes, cutscenes, after a talk)
+	std::string QuietReport(RE::Actor* a)
+	{
+		auto p = P();
+		auto cm = RE::ControlMap::GetSingleton();
+		auto ui = RE::UI::GetSingleton();
+		auto sceneName = [](RE::Actor* x) -> std::string {
+			auto s = x ? x->GetCurrentScene() : nullptr;
+			if (!s) return "-";
+			auto ed = s->GetFormEditorID();
+			return (ed && *ed) ? ed : std::format("{:08X}", s->GetFormID());
+		};
+		return std::format("playerFree {} | playerScene {} | moveCtl {} actCtl {} | dialogue {} menusClear {} | {} | {} free {} scene {}",
+			PlayerFree(false), sceneName(p), cm ? cm->IsMovementControlsEnabled() : false, cm ? cm->IsActivateControlsEnabled() : false,
+			ui ? ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) : false, MenusClear(), OverlayReport(), a ? Name(a) : "-", a ? ActorFree(a) : false, sceneName(a));
 	}
 }

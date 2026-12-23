@@ -233,7 +233,7 @@ namespace HB
 					const int amount = 40 + static_cast<int>(Rand01() * 90.0f);
 					p->AddObjectToContainer(gold, nullptr, amount, nullptr);
 					Quote(a, Pick(kIncome), 1);
-					Toast(std::to_string(amount) + " gold added.", 0);
+					Toast(Tf("{0} gold added.", { std::to_string(amount) }), 0);
 					return true;
 				}
 			}
@@ -455,7 +455,7 @@ namespace HB
 		const int days = static_cast<int>(DaysTogether(r));
 		const char* wish = r.wishKind == kWishGift ? CatName(r.wishCat) : r.wishKind == kWishDinner ? "a dinner together" :
 		                   r.wishKind == kWishTime ? "time with you" : r.wishKind == kWishNight ? "a night together" : "";
-		std::string w = r.wishKind == kWishGift ? std::string("a gift: ") + wish : wish;
+		std::string w = r.wishKind == kWishGift ? Tf("a gift: {0}", { wish }) : wish;
 		return ",\"content\":" + std::to_string(static_cast<int>(r.content)) + ",\"days\":" + std::to_string(days) +
 		       ",\"wish\":\"" + w + "\"";
 	}

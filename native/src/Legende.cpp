@@ -266,7 +266,7 @@ namespace HB
 		if (quiet || worst < 6.0f || !InReach(a, 1500.0f) || now - lastRumourToast < 0.1) return;
 		lastRumourToast = now;
 		if (r.friendMode && r.fLevel >= 2 && InReach(a, 300.0f))   // a close friend tells you straight
-			Quote(a, worstAbout.empty() ? "People are talking about you. Not kindly. Just so you know." : "People are talking about you and " + worstAbout + ". Not kindly. Just so you know.", 6);
+			Quote(a, worstAbout.empty() ? "People are talking about you. Not kindly. Just so you know." : Tf("People are talking about you and {0}. Not kindly. Just so you know.", { worstAbout }), 6);
 		else
 			Toast(Fill("{n} has heard what people say about you - and looks at you differently.", a), 2);
 	}

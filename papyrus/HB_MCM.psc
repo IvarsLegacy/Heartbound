@@ -1,5 +1,6 @@
 Scriptname HB_MCM extends SKI_ConfigBase
-{Heartbound's page in the Mod Configuration Menu: the keys that open Heartbound. Everything else lives in Heartbound's own menu.}
+{Heartbound's page in the Mod Configuration Menu: the keys that open Heartbound. Everything else lives in Heartbound's own menu.
+ (1.2) all texts are $keys: Interface\Translations\Herzensband_<LANGUAGE>.txt}
 
 int keyOpt
 int padOpt
@@ -11,13 +12,13 @@ EndEvent
 
 Event OnPageReset(string page)
 	SetCursorFillMode(TOP_TO_BOTTOM)
-	AddHeaderOption("Open Heartbound")
-	keyOpt = AddKeyMapOption("Key", KeyNow(), OPTION_FLAG_WITH_UNMAP)
-	padOpt = AddKeyMapOption("Controller button (hold)", PadNow(), OPTION_FLAG_WITH_UNMAP)
-	padHoldOpt = AddSliderOption("Hold time", HB_Core.GetSetting("padHold") / 10.0, "{1} s")
+	AddHeaderOption("$HB_OpenHeartbound")
+	keyOpt = AddKeyMapOption("$HB_Key", KeyNow(), OPTION_FLAG_WITH_UNMAP)
+	padOpt = AddKeyMapOption("$HB_PadButton", PadNow(), OPTION_FLAG_WITH_UNMAP)
+	padHoldOpt = AddSliderOption("$HB_HoldTime", HB_Core.GetSetting("padHold") / 10.0, "{1} s")
 	AddEmptyOption()
-	AddTextOption("All other settings:", "")
-	AddTextOption("Heartbound menu > Settings", "")
+	AddTextOption("$HB_AllOther", "")
+	AddTextOption("$HB_MenuSettings", "")
 EndEvent
 
 ; the key now in use: a free key set here, or the one picked in Heartbound's own list
@@ -71,7 +72,7 @@ Event OnOptionKeyMapChange(int option, int keyCode, string conflictControl, stri
 		if conflictName != ""
 			owner = conflictName
 		endif
-		if !ShowMessage("This key is already used for \"" + conflictControl + "\" (" + owner + ").\nUse it for Heartbound anyway?", true, "Yes", "No")
+		if !ShowMessage("$HB_KeyConflict{" + conflictControl + " (" + owner + ")}", true, "$HB_Yes", "$HB_No")
 			return
 		endif
 	endif
@@ -107,10 +108,10 @@ EndEvent
 
 Event OnOptionHighlight(int option)
 	if option == keyOpt
-		SetInfoText("Press opens Heartbound: looking at someone opens their page, otherwise the main menu. Any key works - also one your Steam controller layout sends (e.g. a long D-pad press mapped to 2).")
+		SetInfoText("$HB_KeyInfo")
 	elseif option == padOpt
-		SetInfoText("Hold this controller button to open Heartbound. A short press still goes to the game.")
+		SetInfoText("$HB_PadInfo")
 	elseif option == padHoldOpt
-		SetInfoText("How long the controller button must be held.")
+		SetInfoText("$HB_HoldInfo")
 	endif
 EndEvent

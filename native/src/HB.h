@@ -23,6 +23,7 @@
 namespace HB
 {
 	constexpr int kVersion = 1;
+	constexpr double kGiftCooldownDays = 1.0;   // (1.2) the same item to the same person counts again after one game day
 
 	// ------------------------------------------------------------------ stages
 	enum Stage : int
@@ -143,12 +144,12 @@ namespace HB
 		bool friendzoned = false;   // "you're a dear friend" - romance much harder, maybe impossible
 		float spark = 0.0f;         // attraction that grew over time (0..30)
 		std::int32_t flirtFails = 0;
-		// reserved state for special characters (unused in the public build)
-		std::int32_t lyDone = 0;      // bit per station that has happened at least once
-		double lyNext = -99.0;        // no new station before this game day
-		bool lyBroken = false;        // she ended it (cold shoulder) - the mead talk can mend it
-		std::int32_t lyQuietYear = -1;
-		std::int32_t lyMorningDay = -1;
+		// reserved: kept so saves keep their layout
+		std::int32_t reserved0 = 0;      // bit per station that has happened at least once
+		double reserved1 = -99.0;        // no new station before this game day
+		bool reserved2 = false;        // she ended it (cold shoulder) - the mead talk can mend it
+		std::int32_t reserved3 = -1;
+		std::int32_t reserved4 = -1;
 		// life together (Bond.cpp)
 		float content = 70.0f;        // contentment as a partner: while high, love stays stable
 		double partnerSince = -1e9;   // game day you became a couple; below -1e8: not set (game days can be few, so no -1)
@@ -212,6 +213,10 @@ namespace HB
 		double lastGuilt = -99.0;           // (1.1) Guilt: when {he} last made you feel guilty
 		std::int32_t guiltWins = 0;         // (1.1) Guilt: how often it worked - {he} learns
 		std::uint8_t pers11 = 0;            // 1 = met in 1.1 or later (may have a new personality); 0/2 = known from a 1.0 save: keeps {his} 1.0 personality
+		// (1.2) like Fable: the same thing again too soon does nothing - each item has its own cooldown per person
+		std::uint32_t recentGift[8] = {};   // the last different things you gave {him}
+		double recentGiftAt[8] = {};        // when (game days)
+		std::int32_t giftFreshRun = 0;      // running gift: how many of the items count (not given too recently)
 	};
 	static_assert(std::is_trivially_copyable_v<Rel>);
 
@@ -281,16 +286,9 @@ namespace HB
 		const char* invite;    // a secret invitation (whisper) - nullptr: none
 	};
 	const SpecialProfile* FindSpecial(RE::Actor* a);
-	// hooks for special characters with a story of their own (do nothing in the public build)
-	bool IsSpecial(RE::Actor* a);
-	void SpecialSync(RE::Actor* a, Rel& r);
-	void SpecialBreakup(RE::Actor* a);
-	void SpecialSpells(RE::Actor* a);
-	void SpecialStaffFix();
 	// a character with lines of her own: her version of a generic line (tags like [giggles] removed); else the line itself
 	std::string Persona(RE::Actor* a, const std::string& text);
 	std::string StripTags(const std::string& s);
-	void SpecialTick(double now);
 	// life together (Bond.cpp)
 	void BondCare(RE::Actor* a, Rel& r, float amount);
 	void BondDaily(RE::Actor* a, Rel& r, double absent, double day);
@@ -309,9 +307,6 @@ namespace HB
 	void ToggleUserScene(const std::string& cat, const std::string& id);
 	void ClearUserScenes(const std::string& cat);
 	std::vector<std::tuple<std::string, std::string, std::string, bool>> SceneList(const std::string& cat);   // a night together: Lover's Comfort, like a vanilla marriage
-	void SpecialDebug(const std::string& cmd);   // test only
-	bool SpecialPrompt(RE::Actor* a, const std::string& act, std::string& title, std::string& quote, std::string& oa, std::string& ox, std::string& ob);
-	void SpecialAnswer(RE::Actor* a, Rel& r, const std::string& act, const std::string& ans);
 	// her husband / his wife from the game's relationship data (not the player); nearby = loaded and within 2500 units
 	RE::TESNPC* Spouse(RE::Actor* a, RE::Actor** nearby = nullptr);
 	Rel* FindRel(RE::FormID id);
@@ -321,6 +316,8 @@ namespace HB
 	std::string Name(RE::Actor* a);
 	bool IsRomanceable(RE::Actor* a);        // adult humanoid NPC, alive, not the player
 	bool InterestAllowed(RE::Actor* a);      // settings + the NPC's own orientation
+	bool AmorousLover(RE::Actor* a);   // lover in Amorous Adventures or OStim On Demand (optional mods)
+	bool OnDemandBreakup(RE::Actor* a, Rel& r);   // (1.2) broke up in OStim On Demand -> break up here too; true if so
 	bool AmorousImport(RE::Actor* a, Rel& r);   // (1.1) Amorous Adventures lover -> Heartbound partner, once; true if taken over
 	// (1.1) friendship (Friend.cpp)
 	bool OrientationFits(RE::Actor* a);          // settings + {his} orientation, without the friendship / partner rules
@@ -469,6 +466,17 @@ namespace HB
 	void SendEvent(const char* name, const std::string& str, float num, RE::TESForm* sender);
 	std::string Pick(const std::vector<const char*>& pool);
 	std::string Fill(std::string text, RE::Actor* a);   // {n} name, {he}/{He}/{him}/{his}/{His}/{himself} pronouns (female: she/She/her/her/Her/herself)
+
+	// ------------------------------------------------------------------ (1.2) translations (Lang.cpp)
+	void LangLoad();                                     // Translations\<LANGUAGE>.json, once the game's data is loaded
+	bool LangActive();
+	const std::string& LangName();
+	std::string Tr(const std::string& english);          // the translation, or the English text itself
+	std::string Tf(const char* english, std::initializer_list<std::string> args);   // translated, {0} {1} ... filled in
+	std::string TrGender(std::string s, bool female);    // {male|female} -> one of the two
+	std::string TrJson(const std::string& json);         // every text value of a page / prompt translated
+	std::string LangPageWords();                         // the words menu.html draws itself, as a JS object
+	std::vector<std::string> LangLeftovers(const std::string& json);   // test: text values of a page that are not translated
 	float Rand01();
 
 	// ------------------------------------------------------------------ UI (UI.cpp)
@@ -516,6 +524,9 @@ namespace HB
 		extern std::atomic<double> busySince;
 		void SetBusy(bool b);
 		void TogetherAndDanger(double now);
+		bool OverlayOpen();   // (1.2) an overlay window (OAR editor, ImGui menus) has the mouse
+		std::string OverlayReport();
+		std::string QuietReport(RE::Actor* a);   // (1.2) test
 		std::vector<RE::Actor*> BedPartners();
 		std::vector<RE::Actor*> NearbyActors(float radius);
 	}

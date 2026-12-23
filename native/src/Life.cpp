@@ -120,7 +120,7 @@ namespace HB
 		const auto t = GetTraits(a);
 		const bool partner = r.stage >= kPartner;
 		if (what == "follow") {
-			if (r.lifeState == 1 || r.lifeState == 2 || r.outWithYou) { Toast(Name(a) + " is already with you.", 0); return -1; }
+			if (r.lifeState == 1 || r.lifeState == 2 || r.outWithYou) { Toast(Tf("{0} is already with you.", { Name(a) }), 0); return -1; }
 			// anyone may say yes - she decides: friendship, love and her nature
 			float chance = 10.0f + r.aff * 0.6f + r.trust * 0.3f + (partner ? 40.0f : 0.0f);
 			if (t.pers == kShy) chance -= 10.0f;
@@ -148,7 +148,7 @@ namespace HB
 			return 1;
 		}
 		if (what == "movein") {
-			if (r.lifeState >= 2) { Toast(Name(a) + " already lives with you.", 0); return -1; }
+			if (r.lifeState >= 2) { Toast(Tf("{0} already lives with you.", { Name(a) }), 0); return -1; }
 			// (1.1) close friends may move in too - as friends, with a bed of their own
 			if (r.friendMode && r.fLevel < 2) { Toast(Fill("Only close friends move in with you. Your friendship with {n} has to grow first.", a), 0); return -1; }
 			if (!r.friendMode && (!InterestAllowed(a) || r.stage < kSmitten)) { Toast(Fill("{He} doesn't feel that close to you yet.", a), 0); return -1; }
@@ -265,7 +265,7 @@ namespace HB
 			if (!w) return -1;
 			r.workplace = h;
 			r.keepsJob = 0;
-			Quote(a, Fill("Work at " + w->name + "? Yes - I'd like that. From " + std::to_string(static_cast<int>(w->from)) + " to " + std::to_string(static_cast<int>(w->to)) + ", then I'm home.", a), 1);
+			Quote(a, Tf("Work at {0}? Yes - I'd like that. From {1} to {2}, then I'm home.", { w->name, std::to_string(static_cast<int>(w->from)), std::to_string(static_cast<int>(w->to)) }), 1);
 			spdlog::info("life: {} works at '{}' now", Name(a), w->name);
 			return 1;
 		}
@@ -353,7 +353,7 @@ namespace HB
 				static std::unordered_map<RE::FormID, int> blockedWhich;
 				for (auto& [id, r] : AllRels()) {
 					auto a = r->lifeState == 3 && r->resSlot >= 0 && !r->outWithYou ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
-					auto pk = a && a->Is3DLoaded() && !a->IsDead() && !a->IsInCombat() && id != g_holdId.load() ? a->GetCurrentPackage() : nullptr;
+					auto pk = a && a->Is3DLoaded() && !a->IsDead() && !a->IsInCombat() && !a->GetCurrentScene() && id != g_holdId.load() ? a->GetCurrentPackage() : nullptr;   // (1.2) a quest scene has her: hands off
 					// trace (to find WHY Skyrim gives her its way-blocked package): every change of her package or of her "movement blocked" flag
 					{
 						static std::unordered_map<RE::FormID, std::uint64_t> lastSeen;

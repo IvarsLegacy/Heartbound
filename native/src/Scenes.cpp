@@ -250,7 +250,7 @@ namespace HB
 		for (int i : it->second) {
 			const auto& s = g_scenes[i];
 			std::string hint = (s.pack.empty() ? std::string("OStim") : s.pack) + " · " + s.id;
-			if (!s.furniture.empty() && s.furniture != "none") hint += " · needs " + s.furniture;
+			if (!s.furniture.empty() && s.furniture != "none") hint += " · " + Tf("needs {0}", { s.furniture });
 			out.emplace_back(s.id, s.name.empty() ? s.id : s.name, hint, chosen.contains(s.id));
 		}
 		// your ticked scenes on top

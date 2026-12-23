@@ -2,7 +2,7 @@
 
 Source code of **Heartbound**, a Fable-style relationship system for Skyrim SE 1.5.97 and AE 1.6.x (one DLL for both) and OStim Standalone.
 
-Current version: **1.1.0** (friendship, six new personalities, rumours with Legende, "Prepare to uninstall").
+Current version: **1.2.0** (translatable, OStim On Demand link, quiet during quest scenes, cutscenes and other mods' windows, "Pause Heartbound", Fable-style gift cooldown).
 
 Copyright (C) 2026 LencevioX. Released under the GNU General Public License v3.0 (see `LICENSE`).
 The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) (GPL-3.0).
@@ -15,6 +15,7 @@ The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/Comm
 | `papyrus/` | Papyrus sources of `Herzensband.esp` (`HB_*.psc`) |
 | `view/Herzensband/` | UI pages for Magelight UI / Prisma UI (menu, prompts, HUD) |
 | `tools/EspBuilder/` | Mutagen-based builder for `Herzensband.esp` |
+| `lang/` | Translation kit: `TEMPLATE.json` (all texts), `README-Translators.txt`, MCM files `Interface/Translations/Herzensband_<LANGUAGE>.txt` |
 
 ## Building the SKSE plugin
 
@@ -29,6 +30,11 @@ at the top of the file to your own CommonLibSSE-NG setup, then:
 cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDIAG=<your folder>
 cmake --build build
 ```
+
+## Translating
+
+See `lang/README-Translators.txt`. Translations go to `Data/SKSE/Plugins/Herzensband/Translations/<LANGUAGE>.json`
+(the word Skyrim uses as `sLanguage`); the MCM page uses `Data/Interface/Translations/Herzensband_<LANGUAGE>.txt`.
 
 ## Mod page
 

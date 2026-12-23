@@ -72,6 +72,9 @@ Package Function WorkPackage(Actor akActor) Global Native
 Function SetOff(bool abOff) Global Native
 bool Function IsOff() Global Native
 Actor[] Function KnownActors() Global Native
+Function DebugLangScan(Actor akNear) Global Native   ; (1.2) test: untranslated texts on the menu pages -> log
+Function DebugQuiet(Actor akActor) Global Native   ; (1.2) test: would Heartbound start something now? -> log
+string Function Tr(string asEnglish) Global Native   ; (1.2) the text in the player's language (Translations\<LANGUAGE>.json)
 ObjectReference Function LifeSpot(Actor akActor, int aiWhich) Global Native
 ObjectReference Function LifeNextBed(Actor akActor) Global Native
 bool Function SnapToNavmesh(Actor akActor) Global Native

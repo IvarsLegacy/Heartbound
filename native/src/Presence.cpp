@@ -326,8 +326,9 @@ namespace HB
 		const int st = ArmorStyle(&name);
 		if (st == kStNone) return "";
 		const float t = StyleTaste(a, st);
-		const char* how = t >= 0.5f ? "loves" : t >= 0.15f ? "likes" : t > -0.15f ? "doesn't mind" : t > -0.5f ? "doesn't care for" : "can't stand";
-		return Fill(std::string("{n} ") + how + " your " + name + " armor.", a);
+		const char* tmpl = t >= 0.5f ? "{n} loves your {0} armor." : t >= 0.15f ? "{n} likes your {0} armor." : t > -0.15f ? "{n} doesn't mind your {0} armor." :
+		                   t > -0.5f ? "{n} doesn't care for your {0} armor." : "{n} can't stand your {0} armor.";
+		return Fill(Tf(tmpl, { Tr(name) }), a);
 	}
 
 	// what it does to attraction: strongest with strangers, fading as she gets to know you

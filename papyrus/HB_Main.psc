@@ -143,7 +143,7 @@ Event OnHBAction(string asEvent, string asAction, float afNum, Form akSender)
 		return
 	elseif asAction == "reenable"
 		HB_Core.SetOff(false)
-		Debug.MessageBox("Heartbound is switched on again.")
+		Debug.MessageBox(HB_Core.Tr("Heartbound is switched on again."))
 		return
 	elseif StringUtil.Find(asAction, "gesture_") == 0
 		DoGesture(StringUtil.Substring(asAction, 8))
@@ -464,6 +464,21 @@ Event OnHBInit(string asEvent, string asAction, float afNum, Form akSender)
 			if want > cur || (code % 2 == 1 && cur > want && cur <= 4)
 				npc.SetRelationshipRank(player, want)
 				HB_Core.TestReport("relationship rank " + cur + " -> " + want)
+			endif
+			; OStim On Demand (optional): it keeps its lovers in its own faction - your partner here is its lover there too
+			if Game.GetModByName("OOD.esp") != 255
+				Faction oodLover = Game.GetFormFromFile(0xDAFBE1, "OOD.esp") as Faction
+				Faction oodMet = Game.GetFormFromFile(0x538197, "OOD.esp") as Faction
+				if oodLover && want >= 4 && !npc.IsInFaction(oodLover)
+					npc.AddToFaction(oodLover)
+					if oodMet
+						npc.AddToFaction(oodMet)
+					endif
+					HB_Core.TestReport("ostim on demand: lover")
+				elseif oodLover && code % 2 == 1 && want < 4 && npc.IsInFaction(oodLover)
+					npc.RemoveFromFaction(oodLover)
+					HB_Core.TestReport("ostim on demand: no longer lover")
+				endif
 			endif
 		endif
 		return
@@ -2092,7 +2107,7 @@ EndFunction
 ; dates, residents and people walking up to you. Relationship values stay in the save but are never used again.
 Function Uninstall()
 	if OActor.IsInOStim(player)
-		Debug.MessageBox("Finish the scene first, then prepare Heartbound for removal.")
+		Debug.MessageBox(HB_Core.Tr("Finish the scene first, then prepare Heartbound for removal."))
 		return
 	endif
 	HB_Core.SetOff(true)
@@ -2143,7 +2158,7 @@ Function Uninstall()
 	endwhile
 	HB_Core.SetBusy(false)
 	HB_Core.TestReport("uninstall: " + who.Length + " people released")
-	Debug.MessageBox("Heartbound is now switched off in this game.\n\nSave to a NEW save, quit, remove Heartbound and load that save.\n\nChanged your mind? Open Heartbound and switch it back on.")
+	Debug.MessageBox(HB_Core.Tr("Heartbound is now switched off in this game.\n\nSave to a NEW save, quit, remove Heartbound and load that save.\n\nChanged your mind? Open Heartbound and switch it back on."))
 EndFunction
 
 ; ------------------------------------------------------------------ dinner date at the inn

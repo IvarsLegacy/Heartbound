@@ -80,13 +80,21 @@
   <div id="main" class="panel">
     <div id="list"></div>
     <div id="hint"></div>
-    <footer><span><b>&#8593;&#8595;</b> Select</span><span><b>&#8592;&#8594;</b> Value</span><span><b>A</b> / Enter: Choose</span><span><b>B</b> / Esc: Back</span></footer>
+    <footer><span><b>&#8593;&#8595;</b> <i data-t="Select">Select</i></span><span><b>&#8592;&#8594;</b> <i data-t="Value">Value</i></span><span><b>A</b> / Enter: <i data-t="Choose">Choose</i></span><span><b>B</b> / Esc: <i data-t="Back">Back</i></span></footer>
   </div>
 </div>
 <script>
   var data = null, items = [], cur = -1, top0 = 0;
   function send(c) { try { window.hbSend(c); } catch (e) {} }
   function log(m) { try { window.pageLog(String(m)); } catch (e) {} }
+  // (1.2) the words this page draws itself, in the player's language (sent by Heartbound when a translation is loaded)
+  var LANG = {};
+  function t(s) { return LANG[s] || s; }
+  window.setLang = function (m) {
+    LANG = m || {};
+    var els = document.querySelectorAll("[data-t]");
+    for (var i = 0; i < els.length; i++) els[i].textContent = t(els[i].getAttribute("data-t"));
+  };
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function selectable(it) { return it && it.kind !== "header" && it.kind !== "info"; }
 
@@ -102,19 +110,19 @@
       h += '<div id="ctitle">' + esc(c.name) + '</div>';
       h += '<span class="stage' + (c.friend ? ' friend' : '') + '">' + esc(c.stage) + '</span>';
       h += '<div class="mood">' + esc(c.mood) + '</div>';
-      h += bar("Affection", c.aff, "linear-gradient(90deg,#c2406c,#ff8fb3)");
-      h += bar("Trust", c.trust, "linear-gradient(90deg,#6a7fc0,#a8c0ff)");
-      h += bar("Desire", c.desire, "linear-gradient(90deg,#b0405a,#ff6f7f)");
-      if (c.jeal > 0) h += bar("Jealousy", c.jeal, "linear-gradient(90deg,#5d7a2e,#b5d65a)");
-      if (c.fear > 0) h += bar("Fear of you", c.fear, "linear-gradient(90deg,#3d5a80,#a9cdf0)");
-      if (c.bond !== undefined) h += bar("Friendship", c.bond, "linear-gradient(90deg,#8ec7f2,#cfeaff)");
-      if (c.content !== undefined) h += bar("Contentment", c.content, "linear-gradient(90deg,#b8862e,#ffd27a)");
+      h += bar(t("Affection"), c.aff, "linear-gradient(90deg,#c2406c,#ff8fb3)");
+      h += bar(t("Trust"), c.trust, "linear-gradient(90deg,#6a7fc0,#a8c0ff)");
+      h += bar(t("Desire"), c.desire, "linear-gradient(90deg,#b0405a,#ff6f7f)");
+      if (c.jeal > 0) h += bar(t("Jealousy"), c.jeal, "linear-gradient(90deg,#5d7a2e,#b5d65a)");
+      if (c.fear > 0) h += bar(t("Fear of you"), c.fear, "linear-gradient(90deg,#3d5a80,#a9cdf0)");
+      if (c.bond !== undefined) h += bar(t("Friendship"), c.bond, "linear-gradient(90deg,#8ec7f2,#cfeaff)");
+      if (c.content !== undefined) h += bar(t("Contentment"), c.content, "linear-gradient(90deg,#b8862e,#ffd27a)");
       h += '<div class="facts">';
-      h += 'Nature: <b>' + esc(c.pers) + '</b><br>Likes: <b>' + esc(c.likes) + '</b><br>';
-      h += 'Attraction to you: <b>' + c.attraction + '</b>' + (c.interested ? "" : ' <span class="neg">(not interested)</span>');
-      if (c.poly) h += '<br>Other partners: <b>' + esc(c.poly) + '</b>';
-      if (c.days !== undefined) h += '<br>Together for: <b>' + c.days + (c.days === 1 ? ' day' : ' days') + '</b>';
-      if (c.wish) h += '<br>Wishes for: <b>' + esc(c.wish) + '</b>';
+      h += esc(t('Nature:')) + ' <b>' + esc(c.pers) + '</b><br>' + esc(t('Likes:')) + ' <b>' + esc(c.likes) + '</b><br>';
+      h += esc(t('Attraction to you:')) + ' <b>' + c.attraction + '</b>' + (c.interested ? "" : ' <span class="neg">' + esc(t('(not interested)')) + '</span>');
+      if (c.poly) h += '<br>' + esc(t('Other partners:')) + ' <b>' + esc(c.poly) + '</b>';
+      if (c.days !== undefined) h += '<br>' + esc(t('Together for:')) + ' <b>' + c.days + ' ' + esc(t(c.days === 1 ? 'day' : 'days')) + '</b>';
+      if (c.wish) h += '<br>' + esc(t('Wishes for:')) + ' <b>' + esc(c.wish) + '</b>';
       h += '</div><div class="counts">';
       (c.counts || []).forEach(function (p) { if (p[1] > 0) h += '<span>' + esc(p[0]) + ' <b>' + p[1] + '</b></span>'; });
       h += '</div>';
@@ -123,16 +131,16 @@
       h += '<span class="stage' + (c.friend ? ' friend' : '') + '">' + esc(c.stage) + '</span>';
       h += '<div class="mood">' + esc(c.mood) + '</div>';
     } else if (c.type === "player") {
-      h += '<div id="ctitle">' + esc(c.name) + '</div><div id="csub">Your charm</div>';
+      h += '<div id="ctitle">' + esc(c.name) + '</div><div id="csub">' + esc(t('Your charm')) + '</div>';
       h += '<div class="big">' + c.charm + '</div><div class="parts">';
       (c.parts || []).forEach(function (p) { h += '<div class="p"><span>' + esc(p[0]) + '</span><span class="' + (p[1] < 0 ? "neg" : "pos") + '">' + (p[1] > 0 ? "+" : "") + p[1] + '</span></div>'; });
       if (c.mparts && c.mparts.length) {
-        h += '</div><div id="csub" style="margin-top:1.4vh">How fearsome you look</div><div class="big">' + c.menace + '</div><div class="parts">';
+        h += '</div><div id="csub" style="margin-top:1.4vh">' + esc(t('How fearsome you look')) + '</div><div class="big">' + c.menace + '</div><div class="parts">';
         c.mparts.forEach(function (p) { h += '<div class="p"><span>' + esc(p[0]) + '</span><span>+' + p[1] + '</span></div>'; });
       }
       h += '</div>';
-      if (c.partners > 0) h += '<div class="facts">Partners: <b>' + c.partners + '</b></div>';
-      if (c.meeting) h += '<div class="meet">&#9829; Date<br>' + esc(c.meeting) + '</div>';
+      if (c.partners > 0) h += '<div class="facts">' + esc(t('Partners:')) + ' <b>' + c.partners + '</b></div>';
+      if (c.meeting) h += '<div class="meet">&#9829; ' + esc(t('Date')) + '<br>' + esc(c.meeting) + '</div>';
     } else {
       h += '<div id="ctitle">' + esc(c.title) + '</div><div id="csub">' + esc(c.subtitle || "") + '</div>';
     }
@@ -140,7 +148,7 @@
   }
 
   function valueText(it) {
-    if (it.kind === "toggle") return it.value ? "On" : "Off";
+    if (it.kind === "toggle") return it.value ? t("On") : t("Off");
     if (it.kind === "choice") return it.options[it.value - it.min] || String(it.value);
     if (it.kind === "number") {
       if (it.unit && it.unit.charAt(0) === "/") return (it.value / 10).toFixed(1) + " s";
@@ -243,7 +251,19 @@
     else if (a === "b") back();
   }
 
+  // (1.2) the menu opened by HOLDING Activate (E): while E is still down, the game keeps sending it to the page -
+  // it must not choose the highlighted entry ("Chat") and close the menu. E counts again once it was let go.
+  var holdE = false;
+  window.hbHold = function (h) { holdE = !!h; };
+  window.hbArm = function () { holdE = false; };
+  function heldKey(e) {
+    var k = e.key;
+    var act = k === "e" || k === "E" || k === "Enter" || k === " ";
+    return act && (holdE || e.repeat);
+  }
+  document.addEventListener("keyup", function (e) { if (e.key === "e" || e.key === "E") holdE = false; });
   document.addEventListener("keydown", function (e) {
+    if (heldKey(e)) { e.preventDefault(); return; }
     var k = e.key;
     if (k === "ArrowUp" || k === "w" || k === "W") move(-1);
     else if (k === "ArrowDown" || k === "s" || k === "S") move(1);

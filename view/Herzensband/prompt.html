@@ -70,7 +70,19 @@
     else if (a === "left" || a === "up") { cur = (cur + opts.length - 1) % opts.length; draw(); }
     else if (a === "right" || a === "down") { cur = (cur + 1) % opts.length; draw(); }
   }
+  // (1.2) the menu opened by HOLDING Activate (E): while E is still down, the game keeps sending it to the page -
+  // it must not choose the highlighted entry ("Chat") and close the menu. E counts again once it was let go.
+  var holdE = false;
+  window.hbHold = function (h) { holdE = !!h; };
+  window.hbArm = function () { holdE = false; };
+  function heldKey(e) {
+    var k = e.key;
+    var act = k === "e" || k === "E" || k === "Enter" || k === " ";
+    return act && (holdE || e.repeat);
+  }
+  document.addEventListener("keyup", function (e) { if (e.key === "e" || e.key === "E") holdE = false; });
   document.addEventListener("keydown", function (e) {
+    if (heldKey(e)) { e.preventDefault(); return; }
     var k = e.key;
     if (pad) { pad = false; draw(); }
     if (k === "1" || k === "j" || k === "J") act("a");

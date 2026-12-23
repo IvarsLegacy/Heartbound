@@ -105,7 +105,7 @@ namespace HB::UI
 			if (g_rdv.active) {
 				if (auto a = RE::TESForm::LookupByID<RE::Actor>(g_rdv.actor)) {
 					const int h = static_cast<int>(std::lround((g_rdv.start - std::floor(g_rdv.start)) * 24.0)) % 24;
-					meet = Name(a) + " · " + (g_rdv.place[0] ? std::string(g_rdv.place) : std::string(g_rdv.type == kRdvHome ? "at " + Name(a) + "'s home" : "Meeting place")) +
+					meet = Name(a) + " · " + (g_rdv.place[0] ? std::string(g_rdv.place) : (g_rdv.type == kRdvHome ? Tf("at {0}'s home", { Name(a) }) : Tr("Meeting place"))) +
 					       " · " + std::to_string(h) + ":00";
 				}
 			}
@@ -134,10 +134,10 @@ namespace HB::UI
 				if (r->stage < kAcquaint && r->desire < 20) continue;
 				auto a = RE::TESForm::LookupByID<RE::Actor>(id);
 				if (!a || a->IsDead()) continue;
-				Item it{ "nav", "nav:person:" + std::to_string(id), Name(a), "", std::string(StageName(ShownStage(*r), IsFemale(a))) + "  " + Hearts(r->aff) };
-				if (Near(a, 2500.0f)) it.hint = "Nearby";
-				if (r->jeal >= 50) it.hint += (it.hint.empty() ? "" : " · ") + std::string("jealous");
-				if (g_rdv.active && g_rdv.actor == id) it.hint += (it.hint.empty() ? "" : " · ") + std::string("date");
+				Item it{ "nav", "nav:person:" + std::to_string(id), Name(a), "", Tr(StageName(ShownStage(*r), IsFemale(a))) + "  " + Hearts(r->aff) };
+				if (Near(a, 2500.0f)) it.hint = Tr("Nearby");
+				if (r->jeal >= 50) it.hint += (it.hint.empty() ? "" : " · ") + Tr("jealous");
+				if (g_rdv.active && g_rdv.actor == id) it.hint += (it.hint.empty() ? "" : " · ") + Tr("date");
 				items.push_back(it);
 				++n;
 			}
@@ -247,8 +247,8 @@ namespace HB::UI
 				}
 				if (r.lifeState == 3) {
 					for (auto& w : Workplaces()) {
-						if (r.workplace == w.hash) AddAction(items, a, "life_quitwork", ("Stop working at " + w.name).c_str(), "{He} stays home instead.");
-						else AddAction(items, a, ("life_work:" + std::to_string(w.hash)).c_str(), ("Work at " + w.name).c_str(), (std::to_string(static_cast<int>(w.from)) + " to " + std::to_string(static_cast<int>(w.to)) + " o'clock, then home.").c_str());
+						if (r.workplace == w.hash) AddAction(items, a, "life_quitwork", Tf("Stop working at {0}", { w.name }).c_str(), "{He} stays home instead.");
+						else AddAction(items, a, ("life_work:" + std::to_string(w.hash)).c_str(), Tf("Work at {0}", { w.name }).c_str(), Tf("{0} to {1} o'clock, then home.", { std::to_string(static_cast<int>(w.from)), std::to_string(static_cast<int>(w.to)) }).c_str());
 					}
 					AddAction(items, a, "life_job", r.keepsJob ? "Stay home with me" : "Keep your work by day", r.keepsJob ? "No more work - {he} stays home." : "8 to 16 {his} old work, then home.");
 					if (pc && pc->IsInteriorCell() && pc->GetFormID() != r.homeCell && a->GetParentCell() == pc && r.outWithYou)
@@ -269,9 +269,9 @@ namespace HB::UI
 			items.push_back(t2);
 			{   // (1.1) who takes the lead - by nature, {him}, or you
 				const bool natural = TakesLead(a) && r.leadOverride < 0;
-				const std::string cur = r.leadOverride == 1 ? Fill("{He} leads", a) : r.leadOverride == 0 ? std::string("You lead") :
-					(natural ? Fill("By nature ({he} leads)", a) : std::string("By nature"));
-				items.push_back({ "action", "tog:lead", "Who takes the lead: " + cur, Fill("A changes it. Leading means {he} makes the first move, asks you out, proposes - and leads in intimate scenes.", a) });
+				const std::string cur = r.leadOverride == 1 ? Fill("{He} leads", a) : r.leadOverride == 0 ? Tr("You lead") :
+					(natural ? Fill("By nature ({he} leads)", a) : Tr("By nature"));
+				items.push_back({ "action", "tog:lead", Tf("Who takes the lead: {0}", { cur }), Fill("A changes it. Leading means {he} makes the first move, asks you out, proposes - and leads in intimate scenes.", a) });
 			}
 			items.push_back({ "danger", "confirm:reset", "Forget everything with this person", "Resets all values." });
 			return card.str();
@@ -316,13 +316,13 @@ namespace HB::UI
 				const auto autoL = AutoLook(o);
 				const std::string id = std::to_string(o->GetFormID());
 				items.push_back({ "header", "", o->GetName() });
-				const std::string how = own ? "Your own value." : ("Automatic" + (autoL.why.empty() ? std::string(".") : " (" + autoL.why + ")."));
+				const std::string how = own ? Tr("Your own value.") : (autoL.why.empty() ? Tr("Automatic.") : Tf("Automatic ({0}).", { Tr(autoL.why) }));
 				Item a;
-				a.kind = "number"; a.id = "fit:" + id + ":a"; a.label = "Attraction"; a.hint = how + " Fine and elegant clothes attract, rags put people off.";
+				a.kind = "number"; a.id = "fit:" + id + ":a"; a.label = "Attraction"; a.hint = how + " " + Tr("Fine and elegant clothes attract, rags put people off.");
 				a.value = l.attr; a.min = -10; a.max = 10; a.step = 1;
 				items.push_back(a);
 				Item f;
-				f.kind = "number"; f.id = "fit:" + id + ":f"; f.label = "Fear"; f.hint = how + " The bold like it, the shy shrink back.";
+				f.kind = "number"; f.id = "fit:" + id + ":f"; f.label = "Fear"; f.hint = how + " " + Tr("The bold like it, the shy shrink back.");
 				f.value = l.fear; f.min = 0; f.max = 30; f.step = 1;
 				items.push_back(f);
 				if (own) items.push_back({ "action", "fitreset:" + id, "Back to automatic", "Use Heartbound's own estimate for this piece." });
@@ -337,7 +337,7 @@ namespace HB::UI
 			for (auto& [key, label] : SceneCategories()) {
 				const int n = ChosenCount(key);
 				items.push_back({ "nav", "nav:scn:" + key, label,
-					n ? std::to_string(n) + " chosen - only these play." : "Automatic - Heartbound picks fitting scenes.",
+					n ? Tf("{0} chosen - only these play.", { std::to_string(n) }) : "Automatic - Heartbound picks fitting scenes.",
 					n ? std::to_string(n) + " / " + std::to_string(CandidateCount(key)) : "Auto" });
 			}
 			items.push_back({ "info", "", "Tick the scenes you like in a category. Only ticked scenes play there; with none ticked, Heartbound chooses by itself. Sex scenes are left to OStim and the place." });
@@ -361,7 +361,7 @@ namespace HB::UI
 				it.value = on ? 1 : 0;
 				items.push_back(it);
 			}
-			return "{\"type\":\"title\",\"title\":" + Q(label) + ",\"subtitle\":" + Q(std::to_string(list.size()) + " scenes - A ticks / unticks") + "}";
+			return "{\"type\":\"title\",\"title\":" + Q(label) + ",\"subtitle\":" + Q(Tf("{0} scenes - A ticks / unticks", { std::to_string(list.size()) })) + "}";
 		}
 
 		std::string PageCategory(std::vector<Item>& items, const std::string& cat)
@@ -429,7 +429,7 @@ namespace HB::UI
 				items.push_back({ "nav", "nav:person:" + me, "More…", Fill("Everything about you and {n}.", a) });
 			}
 			const auto& r = GetRel(a);
-			std::string mood = MoodText(a, r);
+			std::string mood = Tr(MoodText(a, r));
 			if (const int dl = DrunkLevel(a); dl > 0) {   // you can see it on her
 				static const char* lv[] = { "", "{He}'s a little tipsy.", "{He}'s had a few too many.", "{He} can barely stand." };
 				mood += " " + Fill(lv[dl], a);
@@ -532,12 +532,12 @@ namespace HB::UI
 			o << "{\"page\":" << Q(page) << ",\"card\":" << card << ",\"items\":[";
 			for (size_t k = 0; k < items.size(); ++k) o << (k ? "," : "") << ItemJson(items[k]);
 			o << "],\"canBack\":" << (history.empty() ? "false" : "true") << "}";
-			return o.str();
+			return TrJson(o.str());   // (1.2) every text on the page in the player's language
 		}
 
 		void Render()
 		{
-			const std::string js = "render(" + Build() + ");";
+			const std::string js = (LangActive() ? "setLang(" + LangPageWords() + ");" : std::string()) + "render(" + Build() + ");";
 			SKSE::GetTaskInterface()->AddUITask([js] {
 				if (!prisma || !prisma->IsValid(menuView)) return;
 				prisma->Invoke(menuView, js.c_str());
@@ -766,7 +766,6 @@ namespace HB::UI
 		{
 			auto pick = [](std::initializer_list<const char*> l) { return Pick(std::vector<const char*>(l)); };
 			Rel* r = FindRel(a->GetFormID());
-			if (PromptText lt; act.starts_with("ly_") && SpecialPrompt(a, act, lt.title, lt.quote, lt.a, lt.x, lt.b)) return lt;
 			if (auto sp = FindSpecial(a)) {   // famous women speak with their own words
 				if (act == "reunion" && sp->reunion) return { "{n} missed you!", sp->reunion, "Take {him} in your arms", "A quick hello", "Turn away" };
 				if (act == "confess" && sp->confess) return { "{n} has something to tell you", sp->confess, "I feel the same", "I need time", "I don't feel that way" };
@@ -1000,7 +999,9 @@ namespace HB::UI
 		}
 		menuOpen = true;
 		BlockActivate(true);   // the quick dialogue keeps the world running: A picks in our menu, it must not also open Skyrim's dialogue
-		const std::string js = "render(" + Build() + ");";
+		// (1.2) opened by holding Activate: the page ignores E until it is let go (the held key would choose "Chat" at once)
+		const std::string js = std::string("if(window.hbHold)hbHold(") + (activateHoldFired ? "true" : "false") + ");" +
+			(LangActive() ? "setLang(" + LangPageWords() + ");" : std::string()) + "render(" + Build() + ");";
 		SKSE::GetTaskInterface()->AddUITask([js] {
 			if (!prisma->IsValid(menuView)) return;
 			prisma->Show(menuView);
@@ -1099,14 +1100,14 @@ namespace HB::UI
 			spdlog::info("ask {} {} at distance {:.0f}{}", Name(a), act, a->GetPosition().GetDistance(p->GetPosition()),
 				a->AsActorState() && a->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal ? " (seated: she asks from her seat)" : "");
 		// nobody asks you anything from across the room: she has to stand in front of you
-		if (a && !InReach(a, 230.0f) && !act.starts_with("ly_") && act != "bed_join" && !act.starts_with("sleep_")) {
+		if (a && !InReach(a, 230.0f) && act != "bed_join" && !act.starts_with("sleep_")) {
 			spdlog::info("ask held back: {} is too far away for '{}'", Name(a), act);
 			AI::SetBusy(false);
 			return true;   // handled - nothing happens, and above all nothing is answered for you
 		}
 		const int mode = Cfg("initMode");
 		const bool tender = act == "hug" || act == "hands" || act == "embrace" || act == "carry" || act == "kiss" || act == "reunion" || act == "gift" || act == "worry";
-		const bool choiceNeeded = act.starts_with("ly_") || act.starts_with("sit_") || act.starts_with("cling_") || act == "guilt_trip" || act == "strip" || act == "confess" || act == "claim" || act == "npc_propose" || act == "summon" || act == "neglect" || act == "confront" || act == "admire_approach" || act == "proposition" || act == "date_invite" || act == "meet_arrived" ||
+		const bool choiceNeeded = act.starts_with("sit_") || act.starts_with("cling_") || act == "guilt_trip" || act == "strip" || act == "confess" || act == "claim" || act == "npc_propose" || act == "summon" || act == "neglect" || act == "confront" || act == "admire_approach" || act == "proposition" || act == "date_invite" || act == "meet_arrived" ||
 		                          act == "sleep_after" || act == "sleep_cuddle" || act == "bed_join";
 		if (!choiceNeeded && (mode == 2 || (mode == 1 && tender))) {
 			if (act == "love_say" && a) PromptAnswered(a, act, "a");   // (1.1) no question asked: {he} simply says it
@@ -1114,7 +1115,7 @@ namespace HB::UI
 		}
 		if (!promptReady || !prisma) return false;
 		const auto pt = PromptFor(a, act);
-		// her opening words are heard - every question, not only Special's. The time to answer only starts once she
+		// her opening words are heard - every question. The time to answer only starts once she
 		// has finished speaking: a short timeout never runs out while she is still in the middle of her sentence.
 		const float speech = Cfg("voice") ? Speak(a, pt.quote) : 0.0f;
 		std::ostringstream o;
@@ -1137,7 +1138,7 @@ namespace HB::UI
 			const RE::FormID pid = a->GetFormID();
 			SKSE::GetTaskInterface()->AddTask([pid] { if (auto t = RE::TESForm::LookupByID<RE::Actor>(pid)) DialogCamStart(t); });
 		}
-		const std::string js = "render(" + o.str() + ");";
+		const std::string js = std::string("if(window.hbHold)hbHold(") + (activateHoldFired ? "true" : "false") + ");render(" + o.str() + ");";
 		SKSE::GetTaskInterface()->AddUITask([js] {
 			if (!prisma->IsValid(promptView)) return;
 			prisma->Show(promptView);
@@ -1304,7 +1305,7 @@ namespace HB::UI
 	void SetGuide(const std::string& text)
 	{
 		if (!prisma || !hudReady) return;
-		const std::string js = "guide(" + Q(text) + ");";
+		const std::string js = "guide(" + Q(Tr(text)) + ");";
 		SKSE::GetTaskInterface()->AddUITask([js] {
 			EnsureHud();
 			if (prisma->IsValid(hudView)) prisma->Invoke(hudView, js.c_str());
@@ -1353,7 +1354,15 @@ namespace HB::UI
 				else if (dev == RE::INPUT_DEVICE::kKeyboard || dev == RE::INPUT_DEVICE::kMouse) lastPad = false;
 			}
 			if (auto ub = e->AsButtonEvent(); ub && ub->IsUp())
-				if (auto ue = RE::UserEvents::GetSingleton(); ue && ub->QUserEvent() == ue->activate) activateHoldFired = false;
+				if (auto ue = RE::UserEvents::GetSingleton(); ue && ub->QUserEvent() == ue->activate) {
+					activateHoldFired = false;
+					// (1.2) Activate let go: from now on E chooses in our pages again (while held it only repeats)
+					if ((menuOpen || promptOpen) && prisma)
+						SKSE::GetTaskInterface()->AddUITask([] {
+							if (prisma->IsValid(menuView)) prisma->Invoke(menuView, "if(window.hbArm)hbArm();");
+							if (prisma->IsValid(promptView)) prisma->Invoke(promptView, "if(window.hbArm)hbArm();");
+						});
+				}
 			if (menuOpen || promptOpen) {
 				// Prisma UI keeps Escape from the page (arrows and Enter reach it, Escape never does), so a keyboard player
 				// could not leave the menu: Escape is read here and goes back a page / closes / answers "No", as the footer says.
@@ -1451,6 +1460,6 @@ namespace HB
 	void Toast(const std::string& text, int kind)
 	{
 		spdlog::info("toast[{}] {}", kind, text);
-		UI::ShowToast(text, kind);
+		UI::ShowToast(Tr(text), kind);   // (1.2) plain texts are translated here; texts with names in them were translated by Fill
 	}
 }
