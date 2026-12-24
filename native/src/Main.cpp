@@ -134,7 +134,11 @@ namespace
 		return g_rdv.active ? static_cast<float>((g_rdv.start - Now()) * 24.0) : -99.0f;
 	}
 	std::int32_t PGesture(SFT*, RE::BSFixedString kind) { return Gesture(Low(kind).c_str()); }
-	void PSetInScene(SFT*, bool b) { UI::inScene = b; }
+	void PSetInScene(SFT*, bool b)
+	{
+		UI::inScene = b;
+		if (b) UI::CloseForInterruption("a scene started");   // (1.2.2)
+	}
 	float PAttraction(SFT*, RE::Actor* a) { return a ? Attraction(a) : 0.0f; }
 	bool PInterested(SFT*, RE::Actor* a) { return a && InterestAllowed(a); }
 	void POpenMenu(SFT*) { UI::OpenMain(); }
@@ -550,6 +554,7 @@ namespace
 				auto ref = mtm ? mtm->speaker.get() : nullptr;
 				auto a = ref ? ref->As<RE::Actor>() : nullptr;
 				if (UI::SkyrimDialogueOpened(a)) return RE::BSEventNotifyControl::kContinue;   // (1.1) not a real "Talk"
+				UI::CloseForInterruption("Skyrim's own dialogue opened");   // (1.2.2) someone greets you while our menu is open
 				// who Skyrim's own dialogue is with - a Heartbound person or anyone else (a gate guard's "Halt!") - for the tests
 				spdlog::info("skyrim dialogue opened with {} ({:08X}) - heartbound person {}", a ? Name(a) : "?", a ? a->GetFormID() : 0, a && FindRel(a->GetFormID()) != nullptr);
 				auto vf = a ? a->GetVendorFaction() : nullptr;

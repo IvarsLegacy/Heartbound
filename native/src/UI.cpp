@@ -19,6 +19,7 @@ namespace HB::UI
 		PrismaView menuView = 0, promptView = 0, hudView = 0;
 		bool menuReady = false, promptReady = false, hudReady = false, hudShown = false;
 		std::atomic<bool> menuOpen{ false }, promptOpen{ false };
+		std::atomic<int> promptGen{ 0 };   // (1.2.2) which question the safety close belongs to
 		std::atomic<bool> lastPad{ false };   // (1.1) the player's last input came from a controller: questions show A/X/B, otherwise 1/2/3
 		std::string page = "main";
 		std::vector<std::string> history;
@@ -991,6 +992,17 @@ namespace HB::UI
 		}).detach();
 	}
 
+	// (1.2.2) Skyrim's own dialogue (someone greets you) or a scene took over: our menu / question closes. Left open,
+	// it kept Activate, fighting and the menus locked and H did nothing (H waits until the menu is closed).
+	void CloseForInterruption(const char* why)
+	{
+		const std::string w = why ? why : "";
+		SKSE::GetTaskInterface()->AddUITask([w] {
+			if (menuOpen) { spdlog::info("menu closed: {}", w); DoClose(); }
+			if (promptOpen) { spdlog::info("question closed: {}", w); OnPromptAnswer("t"); }
+		});
+	}
+
 	static void Open()
 	{
 		if (!Ready()) {
@@ -1132,6 +1144,21 @@ namespace HB::UI
 		promptAction = act;
 		promptOpen = true;
 		BlockActivate(true);   // A / E answers her question - it must not also open Skyrim's dialogue with her
+		{
+			// (1.2.2) safety: a question that never showed, or a page that never answered, must not keep the controls
+			// locked for good (reported: stuck after an intimate scene). Well after its own time to answer.
+			const int pg = ++promptGen;
+			const int secs = Cfg("promptTimeout");
+			const int wait = secs > 0 ? secs + static_cast<int>(speech) + 15 : 600;
+			std::thread([pg, wait] {
+				std::this_thread::sleep_for(std::chrono::seconds(wait));
+				SKSE::GetTaskInterface()->AddTask([pg] {
+					if (!promptOpen || promptGen != pg) return;
+					spdlog::warn("question still open long after its time - closed, controls back");
+					OnPromptAnswer("t");
+				});
+			}).detach();
+		}
 		// she speaks to you: the conversation view, as in Skyrim - camera on her face, she stands still before you
 		if (act != "bed_join" && !act.starts_with("sleep_") && InReach(a, 300.0f)) {
 			SendEvent("HB_Initiative", "prompt_lock", 0.0f, a);
@@ -1182,7 +1209,25 @@ namespace HB::UI
 		}
 	}
 
-	namespace { int g_frameTries = 0; bool g_ownFree = false; }
+	namespace
+	{
+		int g_frameTries = 0;
+		bool g_ownFree = false;
+		bool g_camUsed = false;
+		std::atomic<int> g_camGen{ 0 };   // (1.2.2) one per scene camera: retries of an ended scene stop
+		// OStim's own "use free camera" (OStim.esp 0xDDE). When it is on, OStim switches the free camera on and off
+		// itself - with a toggle. Heartbound toggling as well left the camera in tfc after the scene (reported).
+		bool OStimFreeCamOn()
+		{
+			static RE::TESGlobal* g = nullptr;
+			static bool looked = false;
+			if (!looked) {
+				looked = true;
+				if (auto dh = RE::TESDataHandler::GetSingleton()) g = dh->LookupForm<RE::TESGlobal>(0xDDE, "OStim.esp");
+			}
+			return g && g->value >= 0.5f;
+		}
+	}
 
 	// scene over (or POV wanted): leave the free camera Heartbound switched on
 	void EndSceneCamera()
@@ -1192,6 +1237,19 @@ namespace HB::UI
 		if (g_ownFree && pc && pc->IsInFreeCameraMode()) pc->ToggleFreeCameraMode(false);
 		if (g_ownFree) spdlog::info("camera: free camera off");
 		g_ownFree = false;
+		const int gen = ++g_camGen;   // retries still waiting belong to the scene that just ended: they stop
+		if (!g_camUsed) return;
+		g_camUsed = false;
+		// (1.2.2) safety: the free camera still on a moment after the scene (reported: stuck in tfc until typed) - off
+		std::thread([gen] {
+			std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+			SKSE::GetTaskInterface()->AddTask([gen] {
+				auto pc = RE::PlayerCamera::GetSingleton();
+				if (gen != g_camGen || inScene || !pc || !pc->IsInFreeCameraMode()) return;
+				pc->ToggleFreeCameraMode(false);
+				spdlog::warn("camera: the free camera was still on after the scene - switched off");
+			});
+		}).detach();
 	}
 	// room for a dance or a carry: the two would otherwise spin through the counter, the barrels, the wall
 	float FreeRoom(RE::Actor* npc)
@@ -1216,22 +1274,30 @@ namespace HB::UI
 		return least;
 	}
 
+	static void FrameTry(RE::Actor* npc, int gen);
 	void FrameScene(RE::Actor* npc)
 	{
+		g_frameTries = 0;
+		g_camUsed = true;
+		FrameTry(npc, ++g_camGen);
+	}
+	static void FrameTry(RE::Actor* npc, int gen)
+	{
+		if (gen != g_camGen || !inScene) return;   // (1.2.2) the scene is over (or framed anew): a late retry does nothing
 		auto p = RE::PlayerCharacter::GetSingleton();
 		auto pc = RE::PlayerCamera::GetSingleton();
 		if (!p || !pc || !pc->currentState) return;
 		if (pc->currentState->id != RE::CameraState::kFree) {
-			if (g_frameTries >= 3 && !g_ownFree) {   // OStim did not switch to a free camera: Heartbound does it
+			if (g_frameTries >= 3 && !g_ownFree && !OStimFreeCamOn()) {   // OStim does not use a free camera: Heartbound does it
 				pc->ToggleFreeCameraMode(false);
 				g_ownFree = true;
 				spdlog::info("camera: free camera on (Heartbound)");
 			}
 			if (++g_frameTries <= 12) {   // the free camera comes a moment after the scene starts
 				const auto h = npc ? npc->CreateRefHandle() : RE::ActorHandle{};
-				std::thread([h] {
+				std::thread([h, gen] {
 					std::this_thread::sleep_for(std::chrono::milliseconds(400));
-					SKSE::GetTaskInterface()->AddTask([h] { FrameScene(h.get().get()); });
+					SKSE::GetTaskInterface()->AddTask([h, gen] { FrameTry(h.get().get(), gen); });
 				}).detach();
 			} else {
 				spdlog::info("camera: not framed, camera state {} (no free camera)", static_cast<int>(pc->currentState->id));

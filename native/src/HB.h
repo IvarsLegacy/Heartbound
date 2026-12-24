@@ -502,6 +502,7 @@ namespace HB
 		void FrameScene(RE::Actor* npc);
 		float FreeRoom(RE::Actor* npc);   // smallest free distance around the two of you (12 directions, knee and hip height), max 200
 		void EndSceneCamera();
+		void CloseForInterruption(const char* why);   // (1.2.2) Skyrim dialogue / scene took over: our menu or question closes
 		void DebugCommand(const std::string& c);   // free camera: a clear view of the couple from the most open side of the room
 		void ShowToast(const std::string& text, int kind);
 		void PadInput(const char* act);
