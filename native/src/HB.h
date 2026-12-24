@@ -519,6 +519,7 @@ namespace HB
 	namespace AI
 	{
 		void Start();
+		void SetInGame();   // (1.2.2) first save / new game loaded: the per-second pass may run
 		void Tick();   // main thread
 		extern std::atomic<bool> busy;
 		extern std::atomic<double> busySince;

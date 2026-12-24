@@ -523,12 +523,26 @@ namespace
 		}
 	} g_input;
 
+	// (1.2.2) nothing of ours runs during start-up: the menus and the per-second pass begin with the first game in the world
+	void StartOnFirstGame(const char* why)
+	{
+		static bool started = false;
+		if (started) return;
+		started = true;
+		UI::Init();
+		AI::SetInGame();
+		spdlog::info("Heartbound started ({})", why);
+	}
+
 	// merchants stock Heartbound's romantic gifts: when you talk to a vendor, the shop chest gets a few
 	struct MenuSink : RE::BSTEventSink<RE::MenuOpenCloseEvent>
 	{
 		std::unordered_map<RE::FormID, int> stockedDay;
 		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* ev, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 		{
+			// (1.2.2) a loading screen closed with the player in the world (also 'coc' from the main menu, which sends no load message)
+			if (ev && !ev->opening && ev->menuName == RE::LoadingMenu::MENU_NAME)
+				if (auto pl = RE::PlayerCharacter::GetSingleton(); pl && pl->GetParentCell()) StartOnFirstGame("loading screen closed");   // the cell, not the 3D: after coc the 3D can follow seconds later
 			if (!ev || ev->menuName != RE::DialogueMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
 			if (!ev->opening) { UI::SkyrimDialogueClosed(); return RE::BSEventNotifyControl::kContinue; }
 			try {
@@ -582,12 +596,13 @@ namespace
 			RegisterHitSink();
 			RegisterDrinkSink();
 			VoiceCensus();
-			UI::Init();
+			// (1.2.2) the menus (UI::Init) are made when the first save or new game has loaded, not during start-up
 			if (auto im = RE::BSInputDeviceManager::GetSingleton()) im->AddEventSink(&g_input);
 			if (auto ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_menus);
 			AI::Start();
 			spdlog::info("Herzensband ready");
 		} else if (m->type == SKSE::MessagingInterface::kPostLoadGame || m->type == SKSE::MessagingInterface::kNewGame) {
+			StartOnFirstGame("first load");
 			AI::SetBusy(false);
 			UI::inScene = false;
 			g_lifeResync = true;

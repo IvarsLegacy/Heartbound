@@ -13,6 +13,7 @@ namespace HB::AI
 	namespace
 	{
 		std::atomic<bool> pending{ false };
+		std::atomic<bool> inGame{ false };   // (1.2.2) nothing is sent to the main thread before the first save / new game has loaded
 		double nextPartner = 0, nextAdmirer = 0;
 		RE::FormID lastFurniture = 0;
 		std::unordered_map<std::string, int> sitDay;
@@ -669,11 +670,14 @@ namespace HB::AI
 		}
 	}
 
+	void SetInGame() { inGame = true; }
+
 	void Start()
 	{
 		std::thread([] {
 			for (;;) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+				if (!inGame) continue;
 				if (pending.exchange(true)) continue;
 				if (auto t = SKSE::GetTaskInterface()) t->AddTask([] { Tick(); });
 				else pending = false;
