@@ -116,6 +116,8 @@ namespace HB
 			{ "affairs", "Admirers", "Secret trysts", "People may invite you to meet at night – behind the houses or at their home.", 1, 0, 1, 1, {} },
 			{ "admirerMin", "Admirers", "Minimum attraction", "How strongly someone must be drawn to you before they make a move.", 45, 30, 90, 5, {}, "" },
 			// Jealousy
+			{ "aboutUs", "Display", "\"About us...\" in conversations", "Who gets Heartbound's \"About us...\" line in Skyrim's own dialogue.", 0, 0, 3, 1,
+				{ "Everyone", "Women only", "Friends and up", "Off" } },
 			{ "jealousy", "Jealousy", "Jealousy", "Partners react when they see you with others.", 1, 0, 1, 1, {} },
 			{ "polyMode", "Jealousy", "Multiple partners", "How partners feel about there being others.", 1, 0, 2, 1,
 				{ "No one accepts it", "Depends on personality", "Everyone accepts it" } },
@@ -2873,8 +2875,35 @@ namespace HB
 		if (s->OpenRecord('HBOF', 1)) { const std::uint8_t off = g_off ? 1 : 0; s->WriteRecordData(off); }   // (1.1) prepared for removal
 	}
 
+	// (1.2.2) "About us..." in Skyrim's dialogue: HB_AboutUsMode follows the setting, HB_StageFaction's rank follows each
+	// person's stage (the topic's conditions read both). Called from the per-second pass; only changed people are touched.
+	namespace { std::unordered_map<RE::FormID, int> g_stageRank; }
+	void SyncDialogueConditions()
+	{
+		static RE::TESGlobal* g = nullptr;
+		static RE::TESFaction* f = nullptr;
+		static bool looked = false;
+		if (!looked) {
+			looked = true;
+			if (auto dh = RE::TESDataHandler::GetSingleton()) {
+				g = dh->LookupForm<RE::TESGlobal>(0x970, "Herzensband.esp");
+				f = dh->LookupForm<RE::TESFaction>(0x971, "Herzensband.esp");
+			}
+			if (!g || !f) spdlog::warn("about us: HB_AboutUsMode / HB_StageFaction not found (old Herzensband.esp?)");
+		}
+		if (g) g->value = static_cast<float>(Cfg("aboutUs"));
+		if (!f) return;
+		for (auto& [id, r] : AllRels()) {
+			const int st = r->stage;
+			if (auto it = g_stageRank.find(id); it != g_stageRank.end() && it->second == st) continue;
+			if (auto a = RE::TESForm::LookupByID<RE::Actor>(id)) a->AddToFaction(f, static_cast<std::int8_t>(st));
+			g_stageRank[id] = st;
+		}
+	}
+
 	void DeserializeAll(SKSE::SerializationInterface* s)
 	{
+		g_stageRank.clear();   // another save: its people get their rank again
 		std::scoped_lock l(g_lock);
 		g_rels.clear();
 		{ std::scoped_lock ll(g_legacyLock); g_legacy.clear(); }
@@ -2923,6 +2952,7 @@ namespace HB
 
 	void RevertAll()
 	{
+		g_stageRank.clear();
 		LegendeReset();
 		std::scoped_lock l(g_lock);
 		g_rels.clear();

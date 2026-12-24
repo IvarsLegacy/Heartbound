@@ -118,6 +118,27 @@ namespace HB
 				if (auto s = ini->GetSetting("sLanguage:General"); s && s->GetString()) lang = Upper(s->GetString());
 		}
 		if (lang.empty()) lang = "ENGLISH";
+		// (1.2.2) many Chinese / Japanese players keep sLanguage=ENGLISH and patch Skyrim's own texts: if there is no file for
+		// the INI language, Skyrim's own words decide - the Nord race's name in Han characters (with kana: Japanese)
+		if (!std::filesystem::exists(dir / (lang + ".json")) && !std::filesystem::exists(dir / "language.txt")) {
+			if (auto race = RE::TESForm::LookupByID<RE::TESRace>(0x13746); race && race->GetFullName()) {
+				bool han = false, kana = false;
+				const std::string nm = race->GetFullName();
+				for (size_t k = 0; k + 2 < nm.size(); ++k) {
+					const auto c0 = static_cast<unsigned char>(nm[k]);
+					if (c0 < 0xE0 || c0 >= 0xF0) continue;   // 3-byte UTF-8: the CJK ranges
+					const std::uint32_t cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(nm[k + 1]) & 0x3F) << 6) | (static_cast<unsigned char>(nm[k + 2]) & 0x3F);
+					if (cp >= 0x3040 && cp <= 0x30FF) kana = true;
+					else if (cp >= 0x4E00 && cp <= 0x9FFF) han = true;
+					k += 2;
+				}
+				const char* guess = kana ? "JAPANESE" : han ? "CHINESE" : nullptr;
+				if (guess && std::filesystem::exists(dir / (std::string(guess) + ".json"))) {
+					spdlog::info("language {}: no file, but Skyrim's own texts are {} ({}) - using {}.json", lang, guess, nm, guess);
+					lang = guess;
+				}
+			}
+		}
 		g_lang = lang;
 		const auto path = dir / (lang + ".json");
 		const std::string s = ReadFile(path);

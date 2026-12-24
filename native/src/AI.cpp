@@ -574,6 +574,7 @@ namespace HB::AI
 		const auto t0 = std::chrono::steady_clock::now();
 		{
 			Snapshot snap;
+			SyncDialogueConditions();
 			TickBody();
 		}
 		const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();

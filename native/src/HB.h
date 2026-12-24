@@ -385,6 +385,7 @@ namespace HB
 	bool NoticeHair(RE::Actor* a, Rel& r);
 	int AutoStage(const Rel& r, bool interested);
 	void UpdateStage(RE::Actor* a, Rel& r, bool announce = true);
+	void SyncDialogueConditions();   // (1.2.2) "About us..." conditions: setting -> HB_AboutUsMode, stage -> HB_StageFaction rank
 	int ShownStage(const Rel& r);
 	int DirtTier(RE::Actor* a);
 	bool InInn();

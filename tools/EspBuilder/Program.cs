@@ -196,6 +196,28 @@ info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.Equal
 var isNpc = new HasKeywordConditionData { RunOnType = Condition.RunOnType.Subject };
 isNpc.Keyword.Link.SetTo(new FormKey(sk, 0x013794));
 info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = isNpc });
+// (1.2.2) who gets "About us...": HB_AboutUsMode 0 everyone, 1 women only, 2 friends and above, 3 nobody (the DLL sets it from
+// the setting). HB_StageFaction rank = Heartbound stage (the DLL keeps it). Skyrim reads conditions as AND of OR-groups:
+// (mode 0 OR mode 2 OR female) AND (mode 0 OR mode 1 OR rank >= Friend) AND (mode != 3)
+var aboutG = new GlobalShort(new FormKey(key, 0x970), SkyrimRelease.SkyrimSE) { EditorID = "HB_AboutUsMode", Data = 0 };
+mod.Globals.Add(aboutG);
+var stageF = new Faction(new FormKey(key, 0x971), SkyrimRelease.SkyrimSE) { EditorID = "HB_StageFaction", Name = "Heartbound stage" };
+stageF.Ranks.Add(new Rank { Number = 0 }); for (uint i = 1; i <= 6; i++) stageF.Ranks.Add(new Rank { Number = i });
+mod.Factions.Add(stageF);
+Condition AboutIs(float v, CompareOperator op, bool or)
+{
+    var d = new GetGlobalValueConditionData(); d.Global.Link.SetTo(aboutG.FormKey);
+    var c = new ConditionFloat { CompareOperator = op, ComparisonValue = v, Data = d }; if (or) c.Flags |= Condition.Flag.OR; return c;
+}
+var female = new GetIsSexConditionData { RunOnType = Condition.RunOnType.Subject, MaleFemaleGender = MaleFemaleGender.Female };
+var rankD = new GetFactionRankConditionData { RunOnType = Condition.RunOnType.Subject }; rankD.Faction.Link.SetTo(stageF.FormKey);
+info.Conditions.Add(AboutIs(0, CompareOperator.EqualTo, true));
+info.Conditions.Add(AboutIs(2, CompareOperator.EqualTo, true));
+info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = female });
+info.Conditions.Add(AboutIs(0, CompareOperator.EqualTo, true));
+info.Conditions.Add(AboutIs(1, CompareOperator.EqualTo, true));
+info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.GreaterThanOrEqualTo, ComparisonValue = 2, Data = rankD });
+info.Conditions.Add(AboutIs(3, CompareOperator.NotEqualTo, false));
 topic.Responses.Add(info);
 mod.DialogBranches.Add(branch);
 mod.DialogTopics.Add(topic);
@@ -394,9 +416,9 @@ mcmQ.VirtualMachineAdapter = new QuestAdapter
 };
 mod.Quests.Add(mcmQ);
 
-mod.ModHeader.Stats.NextFormID = 0x970;
-// (1.2.1) header 1.70, not Mutagen's default 1.71: Skyrim 1.5.97 and 1.6 before 1.6.1130 skip 1.71 plugins without BEES.
-// Safe here - every own FormID is 0x800 or higher.
+mod.ModHeader.Stats.NextFormID = 0x972;
+// (1.2.1) header 1.70, not Mutagen's default 1.71: Skyrim 1.5.97 and 1.6 before 1.6.1130 skip 1.71 plugins without BEES
+// (Nexus: infinite loading screen with Legende). Safe here - every own FormID is 0x800 or higher.
 mod.ModHeader.Stats.Version = 1.7f;
 var outPath = Path.Combine(outDir, "Herzensband.esp");
 mod.WriteToBinary(outPath);
