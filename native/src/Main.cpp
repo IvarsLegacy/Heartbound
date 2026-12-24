@@ -614,7 +614,12 @@ SKSEPluginInfo(
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface* skse)
 {
-	if (skse->IsEditor() || REL::Module::IsVR()) return false;
+	if (skse->IsEditor()) return false;
+#ifdef HB_BUILD17
+	// (1.2.1) the Skyrim 1.7 beta DLL is built for 1.7 only: on 1.5.97 / 1.6 it stays out (the normal SE-AE download is for those)
+	if (skse->RuntimeVersion() < REL::Version(1, 7, 0, 0)) return false;
+#endif
+	if (REL::Module::IsVR()) return false;
 	SKSE::Init(skse);
 	if (auto l = spdlog::default_logger()) { l->set_level(spdlog::level::info); l->flush_on(spdlog::level::info); }
 	auto serial = SKSE::GetSerializationInterface();

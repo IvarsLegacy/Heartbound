@@ -2,7 +2,7 @@
 
 Source code of **Heartbound**, a Fable-style relationship system for Skyrim SE 1.5.97 and AE 1.6.x (one DLL for both) and OStim Standalone.
 
-Current version: **1.2.0** (translatable, OStim On Demand link, quiet during quest scenes, cutscenes and other mods' windows, "Pause Heartbound", Fable-style gift cooldown).
+Current version: **1.2.1** (plugin header fix: Herzensband.esp loads on 1.5.97 / older 1.6 without BEES; 1.2.0: translatable, OStim On Demand link, quiet during quest scenes, cutscenes and other mods' windows, "Pause Heartbound", Fable-style gift cooldown).
 
 Copyright (C) 2026 LencevioX. Released under the GNU General Public License v3.0 (see `LICENSE`).
 The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) (GPL-3.0).

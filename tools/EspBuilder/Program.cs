@@ -395,6 +395,9 @@ mcmQ.VirtualMachineAdapter = new QuestAdapter
 mod.Quests.Add(mcmQ);
 
 mod.ModHeader.Stats.NextFormID = 0x970;
+// (1.2.1) header 1.70, not Mutagen's default 1.71: Skyrim 1.5.97 and 1.6 before 1.6.1130 skip 1.71 plugins without BEES.
+// Safe here - every own FormID is 0x800 or higher.
+mod.ModHeader.Stats.Version = 1.7f;
 var outPath = Path.Combine(outDir, "Herzensband.esp");
 mod.WriteToBinary(outPath);
 Console.WriteLine($"wrote {outPath}");
