@@ -18,7 +18,7 @@ target('HerzensbandCore')
         description = 'Heartbound: relationships for OStim Standalone.'
     })
     local root = os.getenv('HB_ROOT')
-    for _, f in ipairs({'Main', 'Model', 'UI', 'AI', 'Test', 'Special', 'Bond', 'Scenes', 'Presence', 'Life', 'Legende', 'Friend', 'Lang', 'Overlay'}) do
+    for _, f in ipairs({'Main', 'Model', 'UI', 'AI', 'Test', 'Special', 'Bond', 'Scenes', 'Presence', 'Life', 'Legende', 'Friend', 'Lang', 'Overlay', 'Awww'}) do
         add_files(root .. '/native/src/' .. f .. '.cpp')
     end
     add_includedirs(root .. '/native/src')

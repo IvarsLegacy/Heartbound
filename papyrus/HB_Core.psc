@@ -6,6 +6,7 @@ int Function GetVersion() Global Native
 int Function Attempt(Actor akActor, string asAction) Global Native
 Function SceneEnded(Actor akActor, string asKind) Global Native
 int Function ReportIntimacy(Actor akPartner, int aiLevel) Global Native
+Function FirstTime(Actor akPartner, int aiBits, bool abSpeakNow) Global Native   ; (1.2.4) OVirginity Reflowered
 ; for other mods (Legende): a partner of yours saw you betray her - SexLab, or anything Heartbound does not watch itself
 Function AddJealousy(Actor akPartner, float afAmount) Global Native
 Function GiftItem(Actor akActor, Form akItem, int aiCount) Global Native

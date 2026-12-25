@@ -118,6 +118,7 @@ namespace HB
 			// Jealousy
 			{ "aboutUs", "Display", "\"About us...\" in conversations", "Who gets Heartbound's \"About us...\" line in Skyrim's own dialogue.", 0, 0, 3, 1,
 				{ "Everyone", "Women only", "Friends and up", "Off" } },
+			{ "awww", "Display", "Awwww - Interactive Touch", "With Awwww installed: your partners are lovers there, friends are friends, touches there count here, and someone hurt or jealous says no.", 1, 0, 1, 1, {} },
 			{ "jealousy", "Jealousy", "Jealousy", "Partners react when they see you with others.", 1, 0, 1, 1, {} },
 			{ "polyMode", "Jealousy", "Multiple partners", "How partners feel about there being others.", 1, 0, 2, 1,
 				{ "No one accepts it", "Depends on personality", "Everyone accepts it" } },
@@ -1187,6 +1188,7 @@ namespace HB
 			{ "after_sex", { "Mmm… don't go just yet.", "I'll be thinking about that all day.", "You'll be the death of me." } },
 			{ "farewell", { "I should get back to it. See you later?", "Don't be a stranger.", "Come find me later.", "Duty calls. Until later." } },
 		};
+		if (key == "after_sex" && FirstTimeWords(a)) return;   // (1.2.4) a first time together: those words instead
 		if (auto it = pools.find(key); it != pools.end()) Quote(a, Pick(it->second), key == "gift_keep" || key == "noplace" || key == "nobed" ? 2 : 1);
 	}
 
@@ -1690,6 +1692,50 @@ namespace HB
 			Face(a, "happy", 6);
 		}
 		UpdateStage(a, r);
+	}
+
+	// (1.2.4) OVirginity Reflowered: Heartbound only reads its "IsVirgin" value (HB_Main, before and after the scene) and
+	// never sets it. A first time is a moment of its own: {he} remembers it, and says so after the scene.
+	namespace
+	{
+		const std::vector<const char*> kFirstHis = {
+			"That was my first time. I'm glad it was you.", "I always wondered who it would be. I'm glad I waited for you." };
+		const std::vector<const char*> kFirstYours = {
+			"Your first time... and you chose me. I won't forget that.", "I didn't know it was your first. Thank you for trusting me with it." };
+		const std::vector<const char*> kFirstBoth = {
+			"First time for both of us. One day we'll laugh about how clumsy we were.", "Neither of us had done that before. I'm glad it was with you." };
+		const std::vector<const char*>& FirstPool(int bits) { return bits == 3 ? kFirstBoth : bits == 1 ? kFirstHis : kFirstYours; }
+	}
+
+	void FirstTime(RE::Actor* a, int bits, bool speakNow)
+	{
+		if (!a || a->IsPlayerRef() || (bits & 3) == 0) return;
+		std::scoped_lock l(g_lock);
+		Rel& r = GetRel(a);
+		bits &= 3;
+		const int fresh = bits & ~r.firstBits;
+		if (!fresh) return;
+		r.firstBits = static_cast<std::uint8_t>(r.firstBits | fresh);
+		r.firstDay = Now();
+		Gain(r.aff, 6); Gain(r.trust, 8);
+		Toast(Fill(bits == 3 ? "A first time for both of you - with {n}." : bits == 1 ? "It was {n}'s first time - and {he} chose you." : "Your first time - with {n}.", a), 1);
+		spdlog::info("first time with {}: bits {} (now {}), {}", Name(a), bits, r.firstBits, speakNow ? "says it now" : "says it while lingering");
+		if (speakNow) { Quote(a, Pick(FirstPool(bits)), 1); Face(a, "love", 6); }
+		else r.firstPending = static_cast<std::uint8_t>(bits);
+	}
+
+	bool FirstTimeWords(RE::Actor* a)
+	{
+		if (!a) return false;
+		std::scoped_lock l(g_lock);
+		Rel* r = FindRel(a->GetFormID());
+		if (!r || !r->firstPending) return false;
+		const int bits = r->firstPending;
+		r->firstPending = 0;
+		if (Now() - r->firstDay > 0.1) return false;   // {he} left before saying it - not at some later night
+		Quote(a, Pick(FirstPool(bits)), 1);
+		Face(a, "love", 6);
+		return true;
 	}
 
 	// level 0 flirt, 1 kiss/hug, 2 intimacy. Returns the number of jealous witnesses.
@@ -2891,6 +2937,7 @@ namespace HB
 			}
 			if (!g || !f) spdlog::warn("about us: HB_AboutUsMode / HB_StageFaction not found (old Herzensband.esp?)");
 		}
+		AwwwSync();   // (1.2.4)
 		if (g) g->value = static_cast<float>(Cfg("aboutUs"));
 		if (!f) return;
 		for (auto& [id, r] : AllRels()) {
@@ -2904,6 +2951,7 @@ namespace HB
 	void DeserializeAll(SKSE::SerializationInterface* s)
 	{
 		g_stageRank.clear();   // another save: its people get their rank again
+		AwwwReset();
 		std::scoped_lock l(g_lock);
 		g_rels.clear();
 		{ std::scoped_lock ll(g_legacyLock); g_legacy.clear(); }

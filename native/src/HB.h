@@ -217,6 +217,13 @@ namespace HB
 		std::uint32_t recentGift[8] = {};   // the last different things you gave {him}
 		double recentGiftAt[8] = {};        // when (game days)
 		std::int32_t giftFreshRun = 0;      // running gift: how many of the items count (not given too recently)
+		std::int32_t awwwRank = -1;         // (1.2.4) the rank Heartbound gave {him} in Awww's relationship faction (-1 = none, Awww decides)
+		// (1.2.4) OVirginity Reflowered: a first time together. The double comes first so the new fields start after the
+		// old saved size (older saves stop at awwwRank plus padding - nothing old is read into them)
+		double firstDay = -1.0;             // game day of your first time together, if it was a first for one of you
+		std::uint8_t firstBits = 0;         // 1 = you were {his} first, 2 = {he} was your first
+		std::uint8_t firstPending = 0;      // {his} words about it still to come after the scene
+		std::uint8_t firstTalked = 0;       // {he} has talked about it since
 	};
 	static_assert(std::is_trivially_copyable_v<Rel>);
 
@@ -385,6 +392,11 @@ namespace HB
 	bool NoticeHair(RE::Actor* a, Rel& r);
 	int AutoStage(const Rel& r, bool interested);
 	void UpdateStage(RE::Actor* a, Rel& r, bool announce = true);
+	void AwwwListen();   // (1.2.4) Awwww - Interactive Touch: its API arrives at kPostPostLoad
+	void AwwwInit();     // (1.2.4) at kDataLoaded: Awww.esp there? then its touches count
+	void AwwwSync();     // (1.2.4) per-second pass: Heartbound's people get their rank in Awww, the hurt say no
+	void AwwwReset();
+	bool AwwwSceneActive();   // (1.2.4) an Awww pat scene is running right now
 	void SyncDialogueConditions();   // (1.2.2) "About us..." conditions: setting -> HB_AboutUsMode, stage -> HB_StageFaction rank
 	int ShownStage(const Rel& r);
 	int DirtTier(RE::Actor* a);
@@ -421,6 +433,8 @@ namespace HB
 	std::string Unavailable(RE::Actor* a, const std::string& action);   // reason text, empty when available
 	int Attempt(RE::Actor* a, const std::string& action);  // 1 success, 0 failed, -1 not available
 	void SceneEnded(RE::Actor* a, const std::string& kind);
+	void FirstTime(RE::Actor* a, int bits, bool speakNow);   // (1.2.4) OVirginity: bits 1 = {his} first, 2 = yours
+	bool FirstTimeWords(RE::Actor* a);                         // says the pending first-time words instead of the usual ones
 	int ReportIntimacy(RE::Actor* partner, int level);
 	void GiftItem(RE::Actor* a, RE::TESForm* item, int count);
 	void GiftDone(RE::Actor* a);

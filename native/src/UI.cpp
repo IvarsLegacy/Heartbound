@@ -6,6 +6,7 @@
 #include <sstream>
 #include <thread>
 #include <chrono>
+#include <algorithm>
 
 namespace HB::UI
 {
@@ -973,21 +974,35 @@ namespace HB::UI
 	void BlockActivate(bool block)
 	{
 		static std::atomic<int> gen{ 0 };
+		// (1.2.4) only what we locked comes back, and only if it was free before: a quest's or another mod's lock stays.
+		// Fighting and the main four are locked only with a controller (B / X answer there - not Skyrim's menu (B) or
+		// drawing the weapon (X)). Toggling fighting with keyboard and mouse could leave the left hand unable to cast or block.
+		static std::vector<RE::ControlMap::UEFlag> locked;
 		const int my = ++gen;
-		// A answers (activate), B / X answer too - not Skyrim's menu (B) or drawing the weapon (X)
-		auto apply = [](bool on) {
-			if (auto cm = RE::ControlMap::GetSingleton())
-				for (auto f : { RE::ControlMap::UEFlag::kActivate, RE::ControlMap::UEFlag::kMainFour, RE::ControlMap::UEFlag::kFighting })
-					cm->ToggleControls(f, on, false);
-		};
-		if (block) { apply(false); return; }
+		if (block) {
+			auto cm = RE::ControlMap::GetSingleton();
+			if (!cm) return;
+			std::vector<RE::ControlMap::UEFlag> want{ RE::ControlMap::UEFlag::kActivate };
+			if (auto idm = RE::BSInputDeviceManager::GetSingleton(); idm && idm->IsGamepadEnabled()) {
+				want.push_back(RE::ControlMap::UEFlag::kMainFour);
+				want.push_back(RE::ControlMap::UEFlag::kFighting);
+			}
+			for (auto f : want)
+				if (std::find(locked.begin(), locked.end(), f) == locked.end() && cm->AreControlsEnabled(f)) {
+					cm->ToggleControls(f, false, false);
+					locked.push_back(f);
+				}
+			spdlog::info("controls locked: {} (activate now {}, fighting {})", locked.size(), cm->IsActivateControlsEnabled(), cm->IsFightingControlsEnabled());
+			return;
+		}
 		std::thread([my] {
 			std::this_thread::sleep_for(std::chrono::milliseconds(600));
 			SKSE::GetTaskInterface()->AddTask([my] {
-				if (gen == my && !promptOpen && !menuOpen)
-					if (auto cm = RE::ControlMap::GetSingleton())
-						for (auto f : { RE::ControlMap::UEFlag::kActivate, RE::ControlMap::UEFlag::kMainFour, RE::ControlMap::UEFlag::kFighting })
-							cm->ToggleControls(f, true, false);
+				if (gen != my || promptOpen || menuOpen || locked.empty()) return;
+				if (auto cm = RE::ControlMap::GetSingleton())
+					for (auto f : locked) cm->ToggleControls(f, true, false);
+				spdlog::info("controls given back: {}", locked.size());
+				locked.clear();
 			});
 		}).detach();
 	}
@@ -1394,6 +1409,7 @@ namespace HB::UI
 	{
 		SKSE::GetTaskInterface()->AddTask([] {
 			if (menuOpen || promptOpen) return;
+			if (AwwwSceneActive()) return;   // (1.2.4) Awww's photo mode key (H by default) - its scene, not our menu
 			if (inScene) {
 				SendEvent("HB_Action", "camera", 0, nullptr);
 				return;

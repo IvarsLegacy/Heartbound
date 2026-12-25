@@ -112,6 +112,7 @@ Function Init()
 	RegisterForModEvent("HB_Walk", "OnHBWalk")
 	RegisterForModEvent("ostim_thread_start", "OnOStimStart")
 	RegisterForModEvent("ostim_thread_end", "OnOStimEnd")
+	RegisterForModEvent("HB_VirginLate", "OnVirginLate")   ; (1.2.4) OVirginity: late first-time check
 	RegisterForSleep()
 	; a save made during one of our scenes kept OStim's settings changed (1.0 also forced the player's role): put the
 	; player's own OStim settings back the moment the game loads - this also repairs saves already affected
@@ -1413,11 +1414,172 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 	endif
 EndFunction
 
-Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
-	if HB_Core.IsOff()   ; (1.1) prepared for removal
+; (1.2.4) OVirginity Reflowered: its "IsVirgin" value (StorageUtil, 1 yes / 0 no / -1 not rolled yet) is only READ,
+; once at the start of the player's scene and once at the end - Heartbound never sets or rolls it. A 1 (or a -1 that
+; OVirginity rolled during the scene and put on its list) that became 0 means: a first time, in this scene.
+Actor[] virgActs
+int[] virgVal
+bool[] virgListed
+bool virgOn = false   ; a snapshot of this scene exists (arrays are never set to None: that is a Papyrus error)
+int virgN = 0
+
+bool Function VirginityOn()
+	return Game.IsPluginInstalled("OVirginity.esp")
+EndFunction
+
+bool Function VirginListed(Actor a)
+	return StorageUtil.StringListFind(None, "ovirginity_virginities_taken_list", a.GetActorBase().GetName()) >= 0
+EndFunction
+
+Function VirginitySnapshot(int tid, string asJson)
+	virgOn = false
+	if !VirginityOn()
 		return
 	endif
+	Actor[] acts = OThread.GetActors(tid)
+	if !acts || acts.Length == 0
+		acts = OJSON.GetActors(asJson)
+	endif
+	HB_Core.TestReport("ovirginity snapshot: " + acts.Length + " actors")
+	virgActs = new Actor[10]
+	virgVal = new int[10]
+	virgListed = new bool[10]
+	virgN = acts.Length
+	if virgN > 10
+		virgN = 10
+	endif
+	int i = 0
+	while i < virgN
+		virgActs[i] = acts[i]
+		if acts[i]
+			virgVal[i] = StorageUtil.GetIntValue(acts[i], "IsVirgin", -1)
+			virgListed[i] = VirginListed(acts[i])
+		endif
+		HB_Core.TestReport("ovirginity start: " + acts[i].GetDisplayName() + " IsVirgin " + virgVal[i] + " listed " + virgListed[i])
+		i += 1
+	endwhile
+	virgOn = true
+EndFunction
+
+; OVirginity can be slow: in a big load order its scene event was handled half a minute late, after the scene had
+; ended. So the values of the scene are kept (late*), checked at once and then again every 3 s for up to 90 s in
+; an event of its own - the goodbye after the scene never waits for it.
+Actor[] lateActs
+int[] lateVal
+bool[] lateListed
+bool[] lateTold
+int lateN = 0
+bool lateOurs = false
+int lateGen = 0
+
+bool Function VirginityLost(int i)
+	Actor a = lateActs[i]
+	if !a || lateTold[i] || lateVal[i] == 0 || StorageUtil.GetIntValue(a, "IsVirgin", -1) != 0
+		return false
+	endif
+	return lateVal[i] == 1 || (!lateListed[i] && VirginListed(a))
+EndFunction
+
+; anyone who may still lose it in this scene: was a virgin (or not rolled yet) and nothing reported yet
+bool Function VirginityPending()
+	int i = 0
+	while i < lateN
+		if lateActs[i] && !lateTold[i] && lateVal[i] != 0 && StorageUtil.GetIntValue(lateActs[i], "IsVirgin", -1) != 0
+			return true
+		endif
+		i += 1
+	endwhile
+	return false
+EndFunction
+
+; tells Heartbound about each first time not reported yet - {his}, yours or both. speakLater: {his} words come while
+; lingering (our own scene, checked right at its end)
+Function VirginityReport(bool speakLater)
+	int pi = -1
+	bool mine = false
+	int i = 0
+	while i < lateN
+		if lateActs[i] == player
+			pi = i
+			mine = VirginityLost(i)
+		endif
+		i += 1
+	endwhile
+	bool[] lost = new bool[10]
+	i = 0
+	while i < lateN
+		lost[i] = lateActs[i] && lateActs[i] != player && VirginityLost(i)
+		i += 1
+	endwhile
+	i = 0
+	while i < lateN
+		if lateActs[i] && lateActs[i] != player
+			int bits = 0
+			if lost[i]
+				bits += 1
+				lateTold[i] = true
+			endif
+			if mine
+				bits += 2
+			endif
+			if bits
+				HB_Core.TestReport("ovirginity: first time with " + lateActs[i].GetDisplayName() + " bits " + bits)
+				HB_Core.FirstTime(lateActs[i], bits, !(speakLater && lateActs[i] == ourPartner))
+			endif
+		endif
+		i += 1
+	endwhile
+	if mine && pi >= 0
+		lateTold[pi] = true
+	endif
+EndFunction
+
+; the scene is over
+Function VirginityCheck(bool ours)
+	if !virgOn
+		return
+	endif
+	virgOn = false
+	lateActs = virgActs
+	lateVal = virgVal
+	lateListed = virgListed
+	lateTold = new bool[10]
+	lateN = virgN
+	lateOurs = ours
+	lateGen += 1
+	int i = 0
+	while i < lateN
+		if lateActs[i]
+			HB_Core.TestReport("ovirginity end: " + lateActs[i].GetDisplayName() + " IsVirgin " + StorageUtil.GetIntValue(lateActs[i], "IsVirgin", -1) + " (start " + lateVal[i] + ")")
+		endif
+		i += 1
+	endwhile
+	VirginityReport(ours)
+	if VirginityPending()
+		SendModEvent("HB_VirginLate", "", lateGen as float)
+	endif
+EndFunction
+
+Event OnVirginLate(string asEvent, string asArg, float afGen, Form akSender)
+	int gen = afGen as int
+	float t = 0.0
+	while t < 90.0 && gen == lateGen && VirginityPending()
+		Utility.Wait(3.0)
+		t += 3.0
+		if gen == lateGen
+			VirginityReport(false)
+		endif
+	endwhile
+	HB_Core.TestReport("ovirginity late check done after " + t + " s")
+EndEvent
+
+Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
 	if afThread as int != 0
+		return
+	endif
+	VirginitySnapshot(afThread as int, asJson)   ; first of all: OVirginity changes the value as soon as the scene gets there
+	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		virgOn = false
 		return
 	endif
 	HB_Core.TestReport("ostim thread start, our kind '" + ourKind + "' scene " + OJSON.GetScene(asJson))
@@ -1459,6 +1621,7 @@ Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
 		return
 	endif
 	HB_Core.TestReport("ostim thread end, our kind '" + ourKind + "'")
+	VirginityCheck(afThread as int == ourThread && ourKind == "sex" && ourPartner != None)   ; (1.2.4) before Linger: {his} words come from there
 	RestoreOStim()
 	HB_Core.EndSceneCamera()
 	HB_Core.SetInScene(false)

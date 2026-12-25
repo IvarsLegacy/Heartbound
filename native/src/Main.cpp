@@ -47,6 +47,7 @@ namespace
 	std::int32_t PAttempt(SFT*, RE::Actor* a, RE::BSFixedString act) { return Attempt(a, Low(act).c_str()); }
 	void PSceneEnded(SFT*, RE::Actor* a, RE::BSFixedString kind) { SceneEnded(a, Low(kind).c_str()); }
 	std::int32_t PReportIntimacy(SFT*, RE::Actor* a, std::int32_t level) { return ReportIntimacy(a, level); }
+	void PFirstTime(SFT*, RE::Actor* a, std::int32_t bits, bool speakNow) { FirstTime(a, bits, speakNow); }
 	void PAddJealousy(SFT*, RE::Actor* a, float amount) { AddJealousy(a, amount); }
 	void PGiftItem(SFT*, RE::Actor* a, RE::TESForm* f, std::int32_t n) { GiftItem(a, f, n); }
 	void PGiftDone(SFT*, RE::Actor* a) { GiftDone(a); }
@@ -444,6 +445,7 @@ namespace
 		vm->RegisterFunction("Attempt", S, PAttempt);
 		vm->RegisterFunction("SceneEnded", S, PSceneEnded);
 		vm->RegisterFunction("ReportIntimacy", S, PReportIntimacy);
+		vm->RegisterFunction("FirstTime", S, PFirstTime);
 		vm->RegisterFunction("AddJealousy", S, PAddJealousy);
 		vm->RegisterFunction("GiftItem", S, PGiftItem);
 		vm->RegisterFunction("GiftDone", S, PGiftDone);
@@ -592,12 +594,14 @@ namespace
 
 	void OnMessage(SKSE::MessagingInterface::Message* m)
 	{
+		if (m->type == SKSE::MessagingInterface::kPostLoad) AwwwListen();   // (1.2.4) Awww sends its API at kPostPostLoad
 		if (m->type == SKSE::MessagingInterface::kDataLoaded) {
 			LangLoad();
 			LoadSettings();
 			LoadSceneCatalog();
 			LoadWorkplaces();
 			LoadVoicePacks();
+			AwwwInit();   // (1.2.4)
 			RegisterHitSink();
 			RegisterDrinkSink();
 			VoiceCensus();

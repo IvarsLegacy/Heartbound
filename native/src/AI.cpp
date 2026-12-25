@@ -672,7 +672,6 @@ namespace HB::AI
 	}
 
 	void SetInGame() { inGame = true; }
-
 	void Start()
 	{
 		std::thread([] {

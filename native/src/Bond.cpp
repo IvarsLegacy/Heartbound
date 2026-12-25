@@ -47,6 +47,13 @@ namespace HB
 			"Remember that dinner at the inn? The bard was awful and I didn't care at all.",
 			"I still have every gift you ever gave me. Every single one.",
 			"The nights with you... I think about them more than I should." };
+		// (1.2.4) OVirginity Reflowered: your first time together, remembered a day or more later
+		const std::vector<const char*> kFirstHisLater = {
+			"I think about it sometimes - that you were my first. I don't regret a moment of it." };
+		const std::vector<const char*> kFirstYoursLater = {
+			"I like knowing I was your first. Silly, isn't it? But I do." };
+		const std::vector<const char*> kFirstBothLater = {
+			"We were each other's first. Whatever comes, nobody can take that from us." };
 
 		// ------------------------------------------------------------ wishes
 		const char* WishText(int kind, int cat)
@@ -321,6 +328,12 @@ namespace HB
 		r.lastLife = now;
 		const float h = Hour();
 		if (r.content < 40.0f) { Speak3(a, kWorried, 2, "sad"); return true; }
+		// (1.2.4) OVirginity: a day or more later {he} talks about your first time together - once, tenderly
+		if (r.firstBits && !r.firstTalked && r.firstDay >= 0.0 && now - r.firstDay >= 1.0 && Rand01() < 0.5f) {
+			r.firstTalked = 1;
+			Speak3(a, r.firstBits == 3 ? kFirstBothLater : r.firstBits == 1 ? kFirstHisLater : kFirstYoursLater, 1, "love");
+			return true;
+		}
 		if (h >= 6 && h < 10 && Rand01() < 0.5f) { Speak3(a, kMorning, 1, "smile"); return true; }
 		if (h >= 19 && h < 23 && Rand01() < 0.4f) { Speak3(a, kEvening, 1, "smile"); return true; }
 		if ((r.kisses > 10 || r.gifts > 3 || r.nights > 3) && Rand01() < 0.25f) { Speak3(a, kMemory, 1, "love"); return true; }
