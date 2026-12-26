@@ -7,6 +7,7 @@ int Function Attempt(Actor akActor, string asAction) Global Native
 Function SceneEnded(Actor akActor, string asKind) Global Native
 int Function ReportIntimacy(Actor akPartner, int aiLevel) Global Native
 Function FirstTime(Actor akPartner, int aiBits, bool abSpeakNow) Global Native   ; (1.2.4) OVirginity Reflowered
+Function Fertility(Actor akMother, Actor akFather, int aiKind) Global Native   ; (1.2.5) Fertility Mode Reloaded: 1 conceived, 2 born, 3 lost, 4 cancelled
 ; for other mods (Legende): a partner of yours saw you betray her - SexLab, or anything Heartbound does not watch itself
 Function AddJealousy(Actor akPartner, float afAmount) Global Native
 Function GiftItem(Actor akActor, Form akItem, int aiCount) Global Native
@@ -26,6 +27,8 @@ Function ImportORomance(Actor akActor, float afLove, int aiPartner, float afLike
 bool Function NeedsImport() Global Native
 Function MarkImported() Global Native
 Function SetMeetingSpot(Actor akActor, ObjectReference akSpot, string asPlace, int aiType) Global Native
+ObjectReference Function DateSpot(Actor akActor) Global Native   ; (1.2.5) a date place from DateSpots\*.json for this person, or None
+string Function DateSpotName(ObjectReference akSpot) Global Native
 Function MeetingDone(Actor akActor, int aiResult) Global Native
 Actor Function GetMeetingActor() Global Native
 ObjectReference Function GetMeetingSpot() Global Native
@@ -57,6 +60,8 @@ bool Function IsPromptOpen() Global Native
 Function DebugAction(Actor akActor, string asAction) Global Native
 ; free camera: frame the couple from the most open side of the room
 Function FrameScene(Actor akNpc) Global Native
+; (1.2.5) true when another mod films the scenes (OSpotlight): Heartbound leaves the scene camera alone
+bool Function SceneCameraByOther() Global Native
 Function DebugBond(Actor akNpc, string asCmd) Global Native
 Function EndSceneCamera() Global Native
 ; the player's ticked scene for a category ("" = automatic); with furniture: "id|bed"

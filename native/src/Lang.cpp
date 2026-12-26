@@ -3,6 +3,7 @@
 // Data\SKSE\Plugins\Herzensband\Translations\<LANGUAGE>.json   (LANGUAGE = the game's sLanguage, e.g. GERMAN, FRENCH)
 // { "English text": "translated text", ... }  - missing entries simply stay English.
 // A file Translations\language.txt with one word (e.g. GERMAN) picks the language regardless of the game's own.
+// (1.2.5) or <LANGUAGE>.txt: one line per text, English text <TAB> translated text (UTF-8 or UTF-16, like MCM files).
 //
 // The English text itself is the key: the code keeps its English strings, and the texts are translated where they
 // reach the screen (menu pages, questions, messages, notes). Placeholders: {n} the person's name, {he} {him} {his}
@@ -108,60 +109,156 @@ namespace HB
 		}
 	}
 
+	namespace
+	{
+		// (1.2.5) Skyrim's own words in Han characters (with kana: Japanese)? Many Chinese / Japanese players keep
+		// sLanguage=ENGLISH and patch the game's texts. One race name was not enough (reported: a Chinese game with an
+		// English Nord race at data load) - every race and the first named people are counted.
+		const char* DetectCJK()
+		{
+			auto dh = RE::TESDataHandler::GetSingleton();
+			if (!dh) return nullptr;
+			int han = 0, kana = 0, seen = 0;
+			auto look = [&](const char* name) {
+				if (!name || !*name) return;
+				++seen;
+				bool h = false, k = false;
+				const std::string nm = name;
+				for (size_t i = 0; i + 2 < nm.size(); ++i) {
+					const auto c0 = static_cast<unsigned char>(nm[i]);
+					if (c0 < 0xE0 || c0 >= 0xF0) continue;   // 3-byte UTF-8: the CJK ranges
+					const std::uint32_t cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(nm[i + 1]) & 0x3F) << 6) | (static_cast<unsigned char>(nm[i + 2]) & 0x3F);
+					if (cp >= 0x3040 && cp <= 0x30FF) k = true;
+					else if (cp >= 0x4E00 && cp <= 0x9FFF) h = true;
+					i += 2;
+				}
+				han += h; kana += k;
+			};
+			for (auto r : dh->GetFormArray<RE::TESRace>()) if (r) look(r->GetFullName());
+			int npcs = 0;
+			for (auto n : dh->GetFormArray<RE::TESNPC>()) {
+				if (!n || !n->GetFullName() || !*n->GetFullName()) continue;
+				look(n->GetFullName());
+				if (++npcs >= 400) break;
+			}
+			const char* guess = (kana >= 3) ? "JAPANESE" : (han >= 5) ? "CHINESE" : nullptr;
+			spdlog::info("language check: {} names, {} with Han characters, {} with kana -> {}", seen, han, kana, guess ? guess : "not CJK");
+			return guess;
+		}
+
+		bool HasFile(const std::filesystem::path& dir, const std::string& lang)
+		{
+			return std::filesystem::exists(dir / (lang + ".json")) || std::filesystem::exists(dir / (lang + ".txt"));
+		}
+
+		// { "English text": "translated text", ... }
+		void ReadJson(const std::string& lang, const std::filesystem::path& path)
+		{
+			const std::string s = ReadFile(path);
+			if (s.empty()) return;
+			size_t i = 0, bad = 0;
+			SkipWs(s, i);
+			if (i >= s.size() || s[i] != '{') { spdlog::warn("language {}: {} is not a JSON object - ignored", lang, path.string()); return; }
+			++i;
+			std::string k, v;
+			while (i < s.size()) {
+				SkipWs(s, i);
+				if (i < s.size() && s[i] == '}') break;
+				if (i < s.size() && s[i] == ',') { ++i; continue; }
+				if (!ReadStr(s, i, k)) { ++bad; break; }
+				SkipWs(s, i);
+				if (i >= s.size() || s[i] != ':') { ++bad; break; }
+				++i;
+				SkipWs(s, i);
+				if (!ReadStr(s, i, v)) { ++bad; break; }
+				if (!v.empty() && v != k && !k.starts_with("_")) g_tr[k] = v;   // "_comment" style keys are notes for translators
+			}
+			if (bad) spdlog::warn("language {}: {} stops being readable at character {} - entries up to there are used", lang, path.string(), i);
+		}
+
+		// (1.2.5) the same as a plain list, like Skyrim's MCM translation files: one line per text,
+		// English text <TAB> translated text. UTF-8 or UTF-16 (as Skyrim's own Interface\Translations files are).
+		// \n stands for a line break. Empty lines and lines starting with # are skipped. Its entries win over the .json.
+		void ReadTxt(const std::string& lang, const std::filesystem::path& path)
+		{
+			std::string raw;
+			{
+				std::ifstream f(path, std::ios::binary);
+				if (!f) return;
+				std::stringstream ss; ss << f.rdbuf(); raw = ss.str();
+			}
+			std::string s;
+			if (raw.size() >= 2 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE) {   // UTF-16 LE
+				for (size_t i = 2; i + 1 < raw.size(); i += 2) {
+					std::uint32_t cp = static_cast<unsigned char>(raw[i]) | (static_cast<unsigned char>(raw[i + 1]) << 8);
+					if (cp >= 0xD800 && cp < 0xDC00 && i + 3 < raw.size()) {
+						const std::uint32_t lo = static_cast<unsigned char>(raw[i + 2]) | (static_cast<unsigned char>(raw[i + 3]) << 8);
+						cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+						i += 2;
+					}
+					PutUtf8(s, cp);
+				}
+			} else {
+				s = std::move(raw);
+				if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF && static_cast<unsigned char>(s[1]) == 0xBB && static_cast<unsigned char>(s[2]) == 0xBF) s.erase(0, 3);
+			}
+			auto unesc = [](std::string t) {
+				for (size_t p = t.find("\\n"); p != std::string::npos; p = t.find("\\n", p + 1)) t.replace(p, 2, "\n");
+				return t;
+			};
+			size_t n = 0, noTab = 0;
+			std::istringstream in(s);
+			std::string line;
+			while (std::getline(in, line)) {
+				if (!line.empty() && line.back() == '\r') line.pop_back();
+				if (line.empty() || line[0] == '#') continue;
+				const size_t tab = line.find('\t');
+				if (tab == std::string::npos) { ++noTab; continue; }
+				const std::string k = unesc(line.substr(0, tab)), v = unesc(line.substr(tab + 1));
+				if (!v.empty() && v != k) { g_tr[k] = v; ++n; }
+			}
+			spdlog::info("language {}: {} lines read from {}{}", lang, n, path.filename().string(), noTab ? " (" + std::to_string(noTab) + " lines without a tab skipped)" : std::string());
+		}
+
+		bool g_explicit = false;   // language.txt or a file for the INI language: nothing to guess
+	}
+
 	void LangLoad()
 	{
 		g_tr.clear();
 		const std::filesystem::path dir = "Data\\SKSE\\Plugins\\Herzensband\\Translations";
 		std::string lang = Upper(ReadFile(dir / "language.txt"));
+		g_explicit = !lang.empty();
 		if (lang.empty()) {
 			if (auto ini = RE::INISettingCollection::GetSingleton())
 				if (auto s = ini->GetSetting("sLanguage:General"); s && s->GetString()) lang = Upper(s->GetString());
 		}
 		if (lang.empty()) lang = "ENGLISH";
-		// (1.2.2) many Chinese / Japanese players keep sLanguage=ENGLISH and patch Skyrim's own texts: if there is no file for
-		// the INI language, Skyrim's own words decide - the Nord race's name in Han characters (with kana: Japanese)
-		if (!std::filesystem::exists(dir / (lang + ".json")) && !std::filesystem::exists(dir / "language.txt")) {
-			if (auto race = RE::TESForm::LookupByID<RE::TESRace>(0x13746); race && race->GetFullName()) {
-				bool han = false, kana = false;
-				const std::string nm = race->GetFullName();
-				for (size_t k = 0; k + 2 < nm.size(); ++k) {
-					const auto c0 = static_cast<unsigned char>(nm[k]);
-					if (c0 < 0xE0 || c0 >= 0xF0) continue;   // 3-byte UTF-8: the CJK ranges
-					const std::uint32_t cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(nm[k + 1]) & 0x3F) << 6) | (static_cast<unsigned char>(nm[k + 2]) & 0x3F);
-					if (cp >= 0x3040 && cp <= 0x30FF) kana = true;
-					else if (cp >= 0x4E00 && cp <= 0x9FFF) han = true;
-					k += 2;
-				}
-				const char* guess = kana ? "JAPANESE" : han ? "CHINESE" : nullptr;
-				if (guess && std::filesystem::exists(dir / (std::string(guess) + ".json"))) {
-					spdlog::info("language {}: no file, but Skyrim's own texts are {} ({}) - using {}.json", lang, guess, nm, guess);
-					lang = guess;
-				}
+		if (HasFile(dir, lang)) g_explicit = true;
+		// (1.2.2) no file for the INI language: Skyrim's own words decide
+		if (!g_explicit) {
+			if (const char* guess = DetectCJK(); guess && HasFile(dir, guess)) {
+				spdlog::info("language {}: no file, but Skyrim's own texts are {} - using {}", lang, guess, guess);
+				lang = guess;
 			}
 		}
 		g_lang = lang;
-		const auto path = dir / (lang + ".json");
-		const std::string s = ReadFile(path);
-		if (s.empty()) { spdlog::info("language {}: no translation file, Heartbound stays English", lang); return; }
-		size_t i = 0, bad = 0;
-		SkipWs(s, i);
-		if (i >= s.size() || s[i] != '{') { spdlog::warn("language {}: {} is not a JSON object - ignored", lang, path.string()); return; }
-		++i;
-		std::string k, v;
-		while (i < s.size()) {
-			SkipWs(s, i);
-			if (i < s.size() && s[i] == '}') break;
-			if (i < s.size() && s[i] == ',') { ++i; continue; }
-			if (!ReadStr(s, i, k)) { ++bad; break; }
-			SkipWs(s, i);
-			if (i >= s.size() || s[i] != ':') { ++bad; break; }
-			++i;
-			SkipWs(s, i);
-			if (!ReadStr(s, i, v)) { ++bad; break; }
-			if (!v.empty() && v != k && !k.starts_with("_")) g_tr[k] = v;   // "_comment" style keys are notes for translators
-		}
-		if (bad) spdlog::warn("language {}: {} stops being readable at character {} - entries up to there are used", lang, path.string(), i);
+		ReadJson(lang, dir / (lang + ".json"));
+		ReadTxt(lang, dir / (lang + ".txt"));
+		if (g_tr.empty()) { spdlog::info("language {}: no translation file, Heartbound stays English", lang); return; }
 		spdlog::info("language {}: {} translated texts", lang, g_tr.size());
+	}
+
+	// (1.2.5) once a save has loaded every translation patch has run (some put their texts in after data load):
+	// still English with nothing chosen - look at Skyrim's words once more
+	void LangRecheck()
+	{
+		static bool done = false;
+		if (done) return;
+		done = true;
+		if (!g_tr.empty() || g_explicit) return;
+		spdlog::info("language: checking Skyrim's texts again after loading");
+		LangLoad();
 	}
 
 	bool LangActive() { return !g_tr.empty(); }

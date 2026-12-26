@@ -1,0 +1,9 @@
+{
+  "plugin": "NewmDrapedDressSMPCBBE.esl",
+  "_about": "Newmiller's Draped Dress (ESL version): an elegant dress. [attraction, fear, reveal]",
+  "default": [
+    7,
+    0,
+    1
+  ]
+}

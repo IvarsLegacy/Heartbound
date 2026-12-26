@@ -224,6 +224,14 @@ namespace HB
 		std::uint8_t firstBits = 0;         // 1 = you were {his} first, 2 = {he} was your first
 		std::uint8_t firstPending = 0;      // {his} words about it still to come after the scene
 		std::uint8_t firstTalked = 0;       // {he} has talked about it since
+		// (1.2.5) Fertility Mode Reloaded: a child together. Again a double first, so the new fields start after the 1.2.4 size
+		double babyDay = -1.0;              // game day the child was conceived
+		double babyBornDay = -1.0;          // game day it was born
+		double babyCare = -99.0;            // last time {he} asked how you both are
+		std::uint8_t babyState = 0;         // 0 none, 1 expecting, 2 born, 3 lost
+		std::uint8_t babyWho = 0;           // 1 = {he} carries it, 2 = you carry it
+		std::uint8_t babyNews = 0;          // {his} words about it still to come (see BabyPool)
+		std::uint8_t children = 0;          // children you have together
 	};
 	static_assert(std::is_trivially_copyable_v<Rel>);
 
@@ -345,13 +353,18 @@ namespace HB
 	float Charm(std::vector<std::pair<std::string, int>>* parts = nullptr);
 	// how fearsome you look, Fable-style (Presence.cpp)
 	float Menace(std::vector<std::pair<std::string, int>>* parts = nullptr, RE::Actor* viewer = nullptr);
-	struct ItemLook { int attr = 0; int fear = 0; std::string why; };
+	// (1.2.5) reveal: how much skin it shows, 0..10 - draws some people in and puts others off (RevealEffect)
+	struct ItemLook { int attr = 0; int fear = 0; std::string why; int reveal = 0; };
 	ItemLook AutoLook(RE::TESObjectARMO* o);
 	ItemLook Look(RE::TESObjectARMO* o, bool* own = nullptr);
 	void SetLook(RE::TESObjectARMO* o, int attr, int fear);
 	void ResetLook(RE::TESObjectARMO* o);
 	std::vector<RE::TESObjectARMO*> WornPieces();
 	int OutfitAttraction();
+	int Revealing();                              // (1.2.5) 0..10: how revealing your outfit is (nothing on the body: 10)
+	float RevealTaste(RE::Actor* a);              // -1..1: what this person thinks of it
+	float RevealEffect(RE::Actor* a, const Rel* r);
+	void SetDropLook(RE::FormID id, const ItemLook& l);   // (1.2.5) Outfits/*.json
 	std::string FitKey(RE::TESForm* f);
 	int ArmorStyle(std::string* name = nullptr);
 	bool InReach(RE::Actor* a, float maxDist);
@@ -424,6 +437,13 @@ namespace HB
 	int LeadsScene(RE::Actor* a);   // 1 they lead, 0 you lead, -1 OStim decides
 	bool TakesLead(RE::Actor* a);   // Commanding (or set to lead on their page)
 	void LoadVoicePacks();                                    // SKSE/Plugins/Herzensband/Voices/*.json
+	// (1.2.5) other mods bring their own people and places
+	void LoadProfiles();                                      // SKSE/Plugins/Herzensband/Profiles/*.json
+	const SpecialProfile* FindDropProfile(RE::FormID base);
+	void LoadOutfits();                                       // (1.2.5) SKSE/Plugins/Herzensband/Outfits/*.json
+	void LoadDateSpots();                                     // SKSE/Plugins/Herzensband/DateSpots/*.json
+	RE::TESObjectREFR* DateSpotFor(RE::Actor* a);             // a date place another mod offers for {him}, or nullptr
+	std::string DateSpotName(RE::TESObjectREFR* spot);
 	const char* VoicePackByType(RE::FormID voiceType);        // a pack that lists this voice type
 	const char* VoicePackFallback(bool female, int pers);     // a pack for this sex (and personality)
 	const char* CatName(int cat);
@@ -433,7 +453,10 @@ namespace HB
 	std::string Unavailable(RE::Actor* a, const std::string& action);   // reason text, empty when available
 	int Attempt(RE::Actor* a, const std::string& action);  // 1 success, 0 failed, -1 not available
 	void SceneEnded(RE::Actor* a, const std::string& kind);
-	void FirstTime(RE::Actor* a, int bits, bool speakNow);   // (1.2.4) OVirginity: bits 1 = {his} first, 2 = yours
+	void FirstTime(RE::Actor* a, int bits, bool speakNow);
+	// (1.2.5) Fertility Mode Reloaded: kind 1 conceived, 2 born, 3 lost (miscarriage, abortion, the baby died), 4 cancelled in its menu
+	void FertilityEvent(RE::Actor* mother, RE::Actor* father, int kind);
+	bool BabyWords(RE::Actor* a, Rel& r);   // {his} pending words about your child, face to face; true = said   // (1.2.4) OVirginity: bits 1 = {his} first, 2 = yours
 	bool FirstTimeWords(RE::Actor* a);                         // says the pending first-time words instead of the usual ones
 	int ReportIntimacy(RE::Actor* partner, int level);
 	void GiftItem(RE::Actor* a, RE::TESForm* item, int count);
@@ -484,6 +507,7 @@ namespace HB
 
 	// ------------------------------------------------------------------ (1.2) translations (Lang.cpp)
 	void LangLoad();                                     // Translations\<LANGUAGE>.json, once the game's data is loaded
+	void LangRecheck();                                  // (1.2.5) after the first save has loaded: guess the language again
 	bool LangActive();
 	const std::string& LangName();
 	std::string Tr(const std::string& english);          // the translation, or the English text itself

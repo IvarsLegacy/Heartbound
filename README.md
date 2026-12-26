@@ -2,7 +2,7 @@
 
 Source code of **Heartbound**, a Fable-style relationship system for Skyrim SE 1.5.97 and AE 1.6.x (one DLL for both) and OStim Standalone.
 
-Current version: **1.2.4** (fix: the left hand can cast and block again after the Heartbound menu on keyboard and mouse; optional links to Awwww - Interactive Touch and OVirginity Reflowered; 1.2.3: fixes: no free camera (tfc) left on after OStim scenes, the menu opens again after someone talks to you, a question that never appeared no longer keeps the controls locked; setting for who gets "About us..." in Skyrim's dialogue; Chinese translation; 1.2.2: start-up fix: menus and the per-second pass start only once the first save or new game is loaded; 1.2.1: plugin header fix: Herzensband.esp loads on 1.5.97 / older 1.6 without BEES; 1.2.0: translatable, OStim On Demand link, quiet during quest scenes, cutscenes and other mods' windows, "Pause Heartbound", Fable-style gift cooldown).
+Current version: **1.2.5** (clothing from other mods counts (ORF / SexLab Aroused keywords, `Outfits/*.json`, how revealing an outfit is); Fertility Mode Reloaded, Sleep in Bed SKSE and OSpotlight supported; drop-ins for other mods: `Profiles/*.json` and `DateSpots/*.json`; Heartbound Profile Editor; translations also as `.txt`; fixes: crash before the main menu with a broken OStim scene file, "Covered in blood" that never went away, Dirt and Blood's dirt stages, "no starting animation found", Chinese detection; 1.2.4: fix: the left hand can cast and block again after the Heartbound menu on keyboard and mouse; optional links to Awwww - Interactive Touch and OVirginity Reflowered; 1.2.3: fixes: no free camera (tfc) left on after OStim scenes, the menu opens again after someone talks to you, a question that never appeared no longer keeps the controls locked; setting for who gets "About us..." in Skyrim's dialogue; Chinese translation; 1.2.2: start-up fix: menus and the per-second pass start only once the first save or new game is loaded; 1.2.1: plugin header fix: Herzensband.esp loads on 1.5.97 / older 1.6 without BEES; 1.2.0: translatable, OStim On Demand link, quiet during quest scenes, cutscenes and other mods' windows, "Pause Heartbound", Fable-style gift cooldown).
 
 Copyright (C) 2026 LencevioX. Released under the GNU General Public License v3.0 (see `LICENSE`).
 The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) (GPL-3.0).
@@ -15,7 +15,9 @@ The SKSE plugin is built with [CommonLibSSE-NG](https://github.com/alandtse/Comm
 | `papyrus/` | Papyrus sources of `Herzensband.esp` (`HB_*.psc`) |
 | `view/Herzensband/` | UI pages for Magelight UI / Prisma UI (menu, prompts, HUD) |
 | `tools/EspBuilder/` | Mutagen-based builder for `Herzensband.esp` |
-| `lang/` | Translation kit: `TEMPLATE.json` (all texts), `README-Translators.txt`, MCM files `Interface/Translations/Herzensband_<LANGUAGE>.txt` |
+| `data/` | Drop-in examples shipped in the download: `Outfits/` (clothing values for other mods), `Profiles/`, `DateSpots/` with their READMEs |
+| `tools/ProfileEditor/` | Heartbound Profile Editor (C#, Windows Forms; `build.ps1` compiles it with the .NET Framework compiler) |
+| `lang/` | Translation kit: `TEMPLATE.json` / `TEMPLATE.txt` (all texts), `CHINESE.txt`, `README-Translators.txt`, MCM files `Interface/Translations/Herzensband_<LANGUAGE>.txt` |
 
 ## Building the SKSE plugin
 
@@ -33,7 +35,7 @@ cmake --build build
 
 ## Translating
 
-See `lang/README-Translators.txt`. Translations go to `Data/SKSE/Plugins/Herzensband/Translations/<LANGUAGE>.json`
+See `lang/README-Translators.txt`. Translations go to `Data/SKSE/Plugins/Herzensband/Translations/<LANGUAGE>.json` or `<LANGUAGE>.txt` (English<TAB>translation, like MCM files)
 (the word Skyrim uses as `sLanguage`); the MCM page uses `Data/Interface/Translations/Herzensband_<LANGUAGE>.txt`.
 
 ## Mod page

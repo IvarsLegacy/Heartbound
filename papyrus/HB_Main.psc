@@ -91,6 +91,7 @@ int[] Function OStimGlobalIds()
 EndFunction
 Actor ourPartner
 ObjectReference ourFurn
+bool sleptInBed   ; (1.2.5) set in OnSleepStart
 bool povMode = false
 bool meetSex = false
 
@@ -113,6 +114,13 @@ Function Init()
 	RegisterForModEvent("ostim_thread_start", "OnOStimStart")
 	RegisterForModEvent("ostim_thread_end", "OnOStimEnd")
 	RegisterForModEvent("HB_VirginLate", "OnVirginLate")   ; (1.2.4) OVirginity: late first-time check
+	; (1.2.5) Fertility Mode Reloaded: Heartbound only listens - a child with someone you love
+	RegisterForModEvent("FMR_Conception", "OnFMRConception")
+	RegisterForModEvent("FMR_BabyBirth", "OnFMRBirth")
+	RegisterForModEvent("FMR_Abort", "OnFMRAbort")
+	RegisterForModEvent("FMR_PregnancyCancelled", "OnFMRCancelled")
+	RegisterForModEvent("FMR_BabyMiscarriage", "OnFMRMiscarriage")
+	RegisterForModEvent("FMR_BabyDeath", "OnFMRBabyDeath")
 	RegisterForSleep()
 	; a save made during one of our scenes kept OStim's settings changed (1.0 also forced the player's role): put the
 	; player's own OStim settings back the moment the game loads - this also repairs saves already affected
@@ -1219,6 +1227,37 @@ ObjectReference Function ChooseFurniture(Actor npc)
 	return f
 EndFunction
 
+; (1.2.5) a start animation OStim would take for these actors: the "idle" or "intro" scenes it starts with -
+; standing ones without furniture, lying ones in a bed, any for other furniture
+; strict: only the kind OStim itself looks for ("intro" when its MCM option "Use intro scenes" is on, else "idle")
+string Function SexStartScene(Actor[] acts, string ftype, bool strict = true)
+	string tags = "idle,intro"
+	if strict
+		tags = "idle"
+		GlobalVariable intro = Game.GetFormFromFile(0xDA1, "OStim.esp") as GlobalVariable   ; OStimUseIntroScenes
+		if intro && intro.GetValue() != 0.0
+			tags = "intro"
+		endif
+	endif
+	if ftype == "" || ftype == "none"
+		return OLibrary.GetRandomSceneWithAnySceneTagAndAnyMultiActorTagForAnyCSV(acts, tags, "standing")
+	endif
+	return OLibrary.GetRandomFurnitureSceneWithAnySceneTagCSV(acts, ftype, tags)
+EndFunction
+
+; did OStim really put us into the scene? It waits for dialogue to close and builds the scene first: up to 10 s
+bool Function SceneBegan(Actor npc)
+	int i = 0
+	while i < 20
+		if OActor.IsInOStim(player) && OActor.IsInOStim(npc)
+			return true
+		endif
+		Utility.Wait(0.5)
+		i += 1
+	endwhile
+	return false
+EndFunction
+
 Function StartScene(Actor npc, string kind, ObjectReference furn)
 	if OActor.IsInOStim(player) || OActor.IsInOStim(npc)
 		HB_Core.SetBusy(false)
@@ -1350,6 +1389,12 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		if !furn
 			furn = ChooseFurniture(npc)
 		endif
+		; (1.2.5) OStim only starts on furniture it has a start animation for, with these two: no such animation in the
+		; player's packs (a chair, a wall, a bench ...) and the scene silently failed ("no starting animation found")
+		if furn && SexStartScene(acts, OFurniture.GetFurnitureType(furn)) == ""
+			HB_Core.TestReport("scene sex: no start animation for " + OFurniture.GetFurnitureType(furn) + " - without furniture")
+			furn = None
+		endif
 		b = OThreadBuilder.Create(acts)
 		if furn
 			OThreadBuilder.SetFurniture(b, furn)
@@ -1390,6 +1435,27 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		ourThread = OThreadBuilder.Start(b)
 		HB_Core.TestReport("scene " + kind + " again without a lead: thread " + ourThread)
 	endif
+	; (1.2.5) with the player OStim answers at once and only then looks for the start animation: when it finds none it
+	; just says "no starting animation found" and nothing starts. So look whether the scene really began - if not,
+	; once more without furniture and without a lead, with a start scene Heartbound picked and checked itself
+	if ourThread >= 0 && kind == "sex" && !SceneBegan(npc)
+		string s2 = SexStartScene(acts, "none", false)   ; given as the start scene, any idle or intro scene works
+		HB_Core.TestReport("scene sex did not begin - again without furniture and lead: " + s2)
+		furn = None
+		ourFurn = None
+		ourThread = -1
+		if s2 != ""
+			b = OThreadBuilder.Create(acts)
+			OThreadBuilder.SetStartingAnimation(b, s2)
+			OThreadBuilder.NoFurniture(b)
+			OThreadBuilder.SetMetadataCSV(b, "herzensband,hb_" + kind)
+			ourThread = OThreadBuilder.Start(b)
+			if ourThread >= 0 && !SceneBegan(npc)
+				ourThread = -1
+			endif
+		endif
+		HB_Core.TestReport("scene sex second try: thread " + ourThread)
+	endif
 	if ourThread < 0
 		ourKind = ""
 		RestoreOStim()
@@ -1422,6 +1488,32 @@ int[] virgVal
 bool[] virgListed
 bool virgOn = false   ; a snapshot of this scene exists (arrays are never set to None: that is a Papyrus error)
 int virgN = 0
+
+; ---------------------------------------------------------------- (1.2.5) Fertility Mode Reloaded
+; its events carry mother, father (and its tracking index); a miscarriage or a baby lost in a fight only the mother
+Event OnFMRConception(Form akMother, Form akFather, int aiIndex)
+	HB_Core.Fertility(akMother as Actor, akFather as Actor, 1)
+EndEvent
+
+Event OnFMRBirth(Form akMother, Form akFather, int aiIndex)
+	HB_Core.Fertility(akMother as Actor, akFather as Actor, 2)
+EndEvent
+
+Event OnFMRAbort(Form akMother, Form akFather, int aiIndex)
+	HB_Core.Fertility(akMother as Actor, akFather as Actor, 3)
+EndEvent
+
+Event OnFMRCancelled(Form akMother, Form akFather, int aiIndex)
+	HB_Core.Fertility(akMother as Actor, akFather as Actor, 4)
+EndEvent
+
+Event OnFMRMiscarriage(Form akMother, string asReason)
+	HB_Core.Fertility(akMother as Actor, None, 3)
+EndEvent
+
+Event OnFMRBabyDeath(Form akCarrier, string asReason)
+	HB_Core.Fertility(akCarrier as Actor, None, 3)
+EndEvent
 
 bool Function VirginityOn()
 	return Game.IsPluginInstalled("OVirginity.esp")
@@ -1604,6 +1696,11 @@ Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
 	if cam == 0
 		return   ; OStim's own camera
 	endif
+	if HB_Core.SceneCameraByOther()
+		; (1.2.5) OSpotlight films the scene: two mods moving the same free camera crashed (Nexus report)
+		HB_Core.TestReport("camera left to OSpotlight")
+		return
+	endif
 	HB_Core.TestReport("camera setting " + cam + " partner " + ourPartner)
 	if cam == 2
 		Utility.Wait(1.5)
@@ -1761,6 +1858,9 @@ Function SetPov(bool pov)
 EndFunction
 
 Function ToggleCamera()
+	if HB_Core.SceneCameraByOther()
+		return   ; (1.2.5) OSpotlight's own keys switch its camera and POV
+	endif
 	if OActor.IsInOStim(player)
 		SetPov(!povMode)
 	endif
@@ -1878,6 +1978,12 @@ Function DoGesture(string kind)
 EndFunction
 
 ; ------------------------------------------------------------------ bed (Go To Bed: lying down without sleeping)
+; (1.2.5) in a seat or lying in bed. Go To Bed lies you down as "sitting", Sleep in Bed SKSE as "sleeping" (like NPCs in bed):
+; GetSitState alone is 0 for the second one
+bool Function InFurniture(Actor a)
+	return a.GetSitState() != 0 || a.GetSleepState() != 0
+EndFunction
+
 Function OnPlayerFurniture(ObjectReference f)
 	if !f || !HB_Core.GetSetting("bed")
 		HB_Core.SetBusy(false)
@@ -1889,7 +1995,7 @@ Function OnPlayerFurniture(ObjectReference f)
 		return
 	endif
 	Utility.Wait(Utility.RandomFloat(3.0, 7.0))
-	if player.GetSitState() == 0
+	if !InFurniture(player)
 		HB_Core.SetBusy(false)
 		return
 	endif
@@ -1897,10 +2003,17 @@ Function OnPlayerFurniture(ObjectReference f)
 	int i = 0
 	while i < partners.Length
 		Actor npc = partners[i]
+		if npc && npc.GetSleepState() != 0 && npc.GetDistance(f) < 250.0
+			; (1.2.5) already lying in this bed (Sleep in Bed SKSE sends spouses and followers there itself): nothing to ask
+			HB_Core.SetBusy(false)
+			return
+		endif
 		if npc && !OActor.IsInOStim(npc) && npc.Is3DLoaded()
 			ourFurn = f
 			npc.SetLookAt(player)
-			if Approach(npc, f, 180.0) && player.GetSitState() != 0
+			; (1.2.5) to you, not to the bed: our come package walks her up even when her own AI package (an inn's
+			; sandbox) wins over a path call - and you lie in that bed
+			if Approach(npc, player, 180.0) && InFurniture(player)
 				if !HB_Core.Ask(npc, "bed_join")
 					FinishInitiative(npc, "bed_join", "a")
 				endif
@@ -1950,12 +2063,19 @@ Function SleepTogether(Actor npc, bool untilMorning)
 	HB_Core.SetBusy(false)
 EndFunction
 
+Event OnSleepStart(float afSleepStartTime, float afDesiredSleepEndTime)
+	; (1.2.5) remember whether you lay in bed when you fell asleep: Sleep in Bed SKSE gets you up when you wake
+	sleptInBed = InFurniture(player)
+EndEvent
+
 Event OnSleepStop(bool abInterrupted)
+	bool inBed = sleptInBed || InFurniture(player)
+	sleptInBed = false
 	if HB_Core.IsOff()   ; (1.1) prepared for removal
 		return
 	endif
-	; normal sleep (wait menu in bed with Go To Bed): a partner close by makes it a night together
-	if abInterrupted || player.GetSitState() == 0
+	; normal sleep (wait menu in bed with Go To Bed or Sleep in Bed): a partner close by makes it a night together
+	if abInterrupted || !inBed
 		return
 	endif
 	Actor[] partners = HB_Core.GetBedPartners()
@@ -1974,9 +2094,12 @@ Function SetupMeeting(Actor npc, int type)
 	if !npc
 		return
 	endif
-	ObjectReference spot = None
+	ObjectReference spot = HB_Core.DateSpot(npc)   ; (1.2.5) a place another mod offers for this person (DateSpots\*.json)
 	string place = ""
-	if type == 1
+	if spot
+		type = 0
+		place = HB_Core.DateSpotName(spot)
+	elseif type == 1
 		spot = HB_Core.FindHomeDoor(npc)
 		if spot
 			Location l = spot.GetCurrentLocation()
@@ -1987,7 +2110,7 @@ Function SetupMeeting(Actor npc, int type)
 			type = 0
 		endif
 	endif
-	if type == 0
+	if type == 0 && !spot
 		spot = FindOutsideSpot(npc)
 		Location l = spot.GetCurrentLocation()
 		if l

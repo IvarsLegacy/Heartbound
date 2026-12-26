@@ -1,0 +1,9 @@
+{
+  "plugin": "NewmElvenDress.esp",
+  "_about": "Newmiller's long Elven Dress. [attraction, fear, reveal]",
+  "default": [
+    7,
+    0,
+    0
+  ]
+}

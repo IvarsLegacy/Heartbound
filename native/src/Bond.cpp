@@ -54,6 +54,13 @@ namespace HB
 			"I like knowing I was your first. Silly, isn't it? But I do." };
 		const std::vector<const char*> kFirstBothLater = {
 			"We were each other's first. Whatever comes, nobody can take that from us." };
+		// (1.2.5) Fertility Mode Reloaded: while you are expecting, and once the little one is there
+		const std::vector<const char*> kCareHis = {
+			"The little one kicked today. I think it already knows your voice.", "Have you thought about names? I keep changing my mind." };
+		const std::vector<const char*> kCareYours = {
+			"Sit down, rest your feet. Let me take care of you for once.", "Have you thought about names? I keep changing my mind." };
+		const std::vector<const char*> kChild = {
+			"Our little one has your stubbornness. I see it more every day.", "The little one asked about you today. I said you'd be home soon." };
 
 		// ------------------------------------------------------------ wishes
 		const char* WishText(int kind, int cat)
@@ -263,7 +270,7 @@ namespace HB
 	// her own little moment while you are together: anniversary, wish, a missed wish, everyday words. true = she said something
 	bool BondMoment(RE::Actor* a, Rel& r)
 	{
-		if (!r.greetPending && (r.stage < kPartner || r.heartbroken || r.partnerSince < -1e8)) return false;
+		if (!r.greetPending && !r.babyNews && (r.stage < kPartner || r.heartbroken || r.partnerSince < -1e8)) return false;
 		auto p = RE::PlayerCharacter::GetSingleton();
 		if (!p || a->GetParentCell() != p->GetParentCell() || !a->Is3DLoaded()) return false;
 		// only face to face: if she is further away she comes over first, then she says it
@@ -271,7 +278,7 @@ namespace HB
 		if (dist > 260.0f) {
 			// only real news are worth crossing the room for: new hair, the anniversary, a forgotten one, a missed wish
 			const int months = static_cast<int>((Now() - r.partnerSince) / 30.0);
-			const bool hasNews = r.greetPending || (r.lastHair != 0 && HairId() != r.lastHair) || (months >= 1 && months > r.annivDone) || r.annivForgot || r.wishMissed;
+			const bool hasNews = r.greetPending || r.babyNews || (r.lastHair != 0 && HairId() != r.lastHair) || (months >= 1 && months > r.annivDone) || r.annivForgot || r.wishMissed;
 			if (hasNews && dist < 2500.0f && !AI::busy && !a->IsInCombat() && !p->IsInCombat()) {
 				AI::SetBusy(true);
 				spdlog::info("{} has something to tell you - she comes over first (distance {:.0f})", Name(a), dist);
@@ -281,6 +288,7 @@ namespace HB
 		}
 		const double now = Now();
 		const int today = static_cast<int>(now);
+		if (BabyWords(a, r)) { r.lastLife = now; return true; }   // (1.2.5) news about your child comes first
 		if (HomeNews(a, r)) { r.lastLife = now; return true; }
 		if (r.stage < kPartner || r.heartbroken || r.partnerSince < -1e8) return false;
 		if (NoticeHair(a, r)) { r.lastLife = now; return true; }
@@ -334,6 +342,13 @@ namespace HB
 			Speak3(a, r.firstBits == 3 ? kFirstBothLater : r.firstBits == 1 ? kFirstHisLater : kFirstYoursLater, 1, "love");
 			return true;
 		}
+		// (1.2.5) Fertility Mode: while you are expecting {he} asks how you both are, every day or two; later the little one
+		if (r.babyState == 1 && now - r.babyDay < 30.0 && now - r.babyCare >= 1.5 && Rand01() < 0.5f) {
+			r.babyCare = now;
+			Speak3(a, r.babyWho == 2 ? kCareYours : kCareHis, 1, "love");
+			return true;
+		}
+		if (r.children && r.babyState == 2 && Rand01() < 0.15f) { Speak3(a, kChild, 1, "smile"); return true; }
 		if (h >= 6 && h < 10 && Rand01() < 0.5f) { Speak3(a, kMorning, 1, "smile"); return true; }
 		if (h >= 19 && h < 23 && Rand01() < 0.4f) { Speak3(a, kEvening, 1, "smile"); return true; }
 		if ((r.kisses > 10 || r.gifts > 3 || r.nights > 3) && Rand01() < 0.25f) { Speak3(a, kMemory, 1, "love"); return true; }
@@ -366,7 +381,8 @@ namespace HB
 					for (auto& [k, v] : mp) ms += k + " " + std::to_string(v) + ", ";
 					std::string style;
 					ArmorStyle(&style);
-					spdlog::info("TEST wear look: charm {:.0f} outfit {:+d} | menace {:.0f} ({}) | style '{}'", Charm(), OutfitAttraction(), m, ms, style);
+					const auto pl = Look(o);
+					spdlog::info("TEST wear look: charm {:.0f} outfit {:+d} | menace {:.0f} ({}) | style '{}' | piece attr {} fear {} reveal {} ({}) | revealing {}", Charm(), OutfitAttraction(), m, ms, style, pl.attr, pl.fear, pl.reveal, pl.why, Revealing());
 				});
 				// who takes it off again? watch for three seconds
 				std::thread([o] {
@@ -392,8 +408,13 @@ namespace HB
 			const float m = Menace(&mp);
 			std::string ms;
 			for (auto& [k, v] : mp) ms += k + " " + std::to_string(v) + ", ";
-			spdlog::info("TEST presence: menace {:.0f} ({}) helmet {} | {} takes it {:+.2f}, effect now {:+.1f} | style {} '{}' effect {:+.1f} | attraction {:.0f}",
-				m, ms, HelmetOn(), Name(a), MenaceTaste(GetTraits(a).pers), MenaceEffect(a, &r), ArmorStyle(), StyleOpinion(a), StyleEffect(a, &r), Attraction(a));
+			spdlog::info("TEST presence: menace {:.0f} ({}) helmet {} | {} takes it {:+.2f}, effect now {:+.1f} | style {} '{}' effect {:+.1f} | skin {} taste {:+.2f} effect {:+.1f} | attraction {:.0f}",
+				m, ms, HelmetOn(), Name(a), MenaceTaste(GetTraits(a).pers), MenaceEffect(a, &r), ArmorStyle(), StyleOpinion(a), StyleEffect(a, &r), Revealing(), RevealTaste(a), RevealEffect(a, &r), Attraction(a));
+			std::vector<std::pair<std::string, int>> cp;
+			const float c = Charm(&cp);
+			std::string cs;
+			for (auto& [k, v] : cp) cs += k + " " + std::to_string(v) + ", ";
+			spdlog::info("TEST presence: charm {:.0f} ({}) dirt tier {} bloody {}", c, cs, DirtTier(RE::PlayerCharacter::GetSingleton()), Bloody(RE::PlayerCharacter::GetSingleton()));
 		}
 		else if (cmd == "wish") { r.wishKind = 0; r.lastWish = -99; r.annivDone = static_cast<int>((Now() - r.partnerSince) / 30.0); BondMoment(a, r); }
 		else if (cmd == "miss") { r.wishUntil = Now() - 0.5; BondDaily(a, r, 0.0, Now()); r.lastLife = -99; BondMoment(a, r); }

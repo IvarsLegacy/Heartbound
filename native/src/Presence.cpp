@@ -29,6 +29,8 @@ namespace HB
 		// the player's own values per piece (Menu > Your outfit): "Plugin.esp|0x00ABCD" -> attraction, fear
 		std::map<std::string, std::pair<int, int>> g_fit;
 		bool g_fitLoaded = false;
+		// (1.2.5) values other mods (or Heartbound's own files for them) give their pieces: Outfits/*.json
+		std::unordered_map<RE::FormID, ItemLook> g_dropLook;
 
 		std::filesystem::path FitPath()
 		{
@@ -105,6 +107,46 @@ namespace HB
 		if (body && (Kw(o, "ArmorMaterialIron") || Kw(o, "ArmorMaterialIronBanded"))) { l.attr -= 3; if (l.why.empty()) l.why = "cheap iron"; }
 		if (body && (Kw(o, "ArmorMaterialHide") || Kw(o, "ArmorMaterialStudded"))) { l.attr -= 2; if (l.why.empty()) l.why = "crude hide"; }
 		if (body && Kw(o, "ArmorMaterialForsworn")) { l.attr -= 2; l.fear += 4; if (l.why.empty()) l.why = "forsworn"; }
+
+		// (1.2.5) Outfit Recognition Framework (ORF, and its patches for some 200 outfit mods) says what a piece is like
+		bool told = false;   // a framework judged it: no guessing from the name
+		auto attr = [&](int v, const char* why) { l.attr += v; told = true; if (l.why.empty() || v > 2) l.why = why; };
+		auto reveal = [&](int v, const char* why) { if (v > l.reveal) { l.reveal = v; if (l.why.empty() || l.attr <= 2) l.why = why; } told = true; };
+		if (Kw(o, "ORF_Classy")) attr(5, "classy");
+		if (Kw(o, "ORF_Dress")) attr(2, "a dress");
+		if (Kw(o, "ORF_Gold") || Kw(o, "ORF_Silver")) attr(1, "gleaming");
+		if (Kw(o, "ORF_Scruffy")) attr(-4, "scruffy");
+		if (Kw(o, "ORF_Intimidating")) { fear(std::max(l.fear, 8), "intimidating"); told = true; }
+		if (Kw(o, "ORF_Sturdy")) l.fear += 2;
+		if (Kw(o, "ORF_Tight")) reveal(2, "tight");
+		if (Kw(o, "ORF_Cleavage") || Kw(o, "ORF_ShortSkirt")) reveal(4, "revealing");
+		if (Kw(o, "ORF_Inappropriate") || Kw(o, "ORF_OutOfPlace")) reveal(4, "out of place");
+		if (Kw(o, "ORF_Revealing") || Kw(o, "ORF_Transparent")) reveal(6, "revealing");
+		if (Kw(o, "ORF_Underwear") || Kw(o, "ORF_Bra")) reveal(8, "underwear");
+		if (Kw(o, "ORF_NearlyNaked")) reveal(9, "nearly naked");
+		// the keywords other frameworks put on revealing outfits (SexLab Aroused, armor packs)
+		if (Kw(o, "SLA_ArmorPretty")) attr(3, "pretty");
+		if (Kw(o, "SLA_ArmorSpendex") || Kw(o, "SLA_MicroHotPants")) reveal(5, "revealing");
+		if (Kw(o, "SLA_ArmorHalfNaked") || Kw(o, "SLA_HalfNakedBikini") || Kw(o, "SLA_ArmorTransparent") || Kw(o, "SLA_ArmorLewdLeotard") || Kw(o, "EroticArmor")) reveal(7, "revealing");
+		if (Kw(o, "SLA_Lingerie") || Kw(o, "SLA_PastiesNipple") || Kw(o, "SLA_Bra") || Kw(o, "SLA_PantiesNormal") || Kw(o, "SOS_Underwear") || Kw(o, "ArmorTypeUnderwears")) reveal(8, "underwear");
+		// no framework: the name gives it away (English names - ORF and the files in Outfits/ work in every language)
+		if (!told) {
+			if (AnyOf(n, { "bikini", "lingerie", "skimpy", "revealing", "underwear", "panties", "thong", "pasties" })) reveal(8, "revealing");
+			else if (AnyOf(n, { "nightgown", "night gown", "corset", "bodice", "sheer" })) reveal(4, "revealing");
+		}
+		// clothes, not armor: a fine dress or a good suit draws more eyes than any armor
+		const bool clothes = Kw(o, "ArmorClothing") || (!Kw(o, "ArmorHeavy") && !Kw(o, "ArmorLight"));
+		if (body && clothes) {
+			if (!told) {
+				if (AnyOf(n, { "gown", "silk", "velvet", "satin", "noble", "royal", "regal", "elegant", "courtly", "finery", "aristocrat", "lace", "ball dress",
+				               "evening dress", "lady's", "suit", "doublet", "tailcoat", "waistcoat", "formal", "gentleman", "tuxedo" }))
+					{ if (l.attr < 5) { l.attr = 5; l.why = "elegant"; } }
+				else if (AnyOf(n, { "dress", "fine clothes", "fine robes", "coat", "jacket", "vest" })) { if (l.attr < 3) { l.attr = 3; l.why = "well dressed"; } }
+				else if (AnyOf(n, { "rags", "ragged", "tattered", "beggar", "torn" })) { if (l.attr > -4) { l.attr = -4; l.why = "shabby"; } }
+			}
+			if (l.attr == 0 && !Kw(o, "ClothingPoor")) { l.attr = 2; if (l.why.empty()) l.why = "clothes, not armor"; }
+		}
+		l.attr = std::clamp(l.attr, -10, 10);
 		return l;
 	}
 
@@ -114,10 +156,12 @@ namespace HB
 		const auto key = FitKey(o);
 		if (auto it = g_fit.find(key); !key.empty() && it != g_fit.end()) {
 			if (own) *own = true;
-			ItemLook l{ it->second.first, it->second.second, "your value" };
+			ItemLook l = o ? (g_dropLook.contains(o->GetFormID()) ? g_dropLook[o->GetFormID()] : AutoLook(o)) : ItemLook{};
+			l.attr = it->second.first; l.fear = it->second.second; l.why = "your value";   // the skin it shows stays as it is
 			return l;
 		}
 		if (own) *own = false;
+		if (o) if (auto it = g_dropLook.find(o->GetFormID()); it != g_dropLook.end()) return it->second;   // (1.2.5) Outfits/*.json
 		return AutoLook(o);
 	}
 
@@ -145,6 +189,57 @@ namespace HB
 			if (obj && data.second && data.second->IsWorn() && obj->IsArmor())
 				if (auto a = obj->As<RE::TESObjectARMO>(); a && a->GetName() && *a->GetName()) out.push_back(a);
 		return out;
+	}
+
+	void SetDropLook(RE::FormID id, const ItemLook& l) { g_dropLook[id] = l; }
+
+	// (1.2.5) how much skin you show: the most revealing piece counts - and nothing on the body is all of it
+	int Revealing()
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		if (!p) return 0;
+		if (!p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) return 10;
+		int r = 0;
+		for (auto o : WornPieces()) r = std::max(r, Look(o).reveal);
+		return std::clamp(r, 0, 10);
+	}
+
+	// what this person thinks of it: desire and nature draw some in, put others off - and a temple or a court is no place for it
+	float RevealTaste(RE::Actor* a)
+	{
+		if (!a) return 0.0f;
+		const auto t = GetTraits(a);
+		float v = (t.libido - 50) / 50.0f * 0.5f;
+		switch (t.pers) {
+		case kPassionate: v += 0.35f; break;
+		case kPlayful: v += 0.25f; break;
+		case kBold: v += 0.2f; break;
+		case kFickle: v += 0.15f; break;
+		case kInfatuated: case kDomineering: v += 0.1f; break;
+		case kShy: v -= 0.45f; break;
+		case kAloof: v -= 0.25f; break;
+		case kDevoted: v -= 0.2f; break;
+		case kProud: case kRomantic: v -= 0.15f; break;
+		case kGuilt: case kClingy: v -= 0.1f; break;
+		default: break;
+		}
+		if (!InterestAllowed(a)) v = std::min(v, 0.0f) - 0.15f;   // not drawn to you that way: at best it does nothing for {him}
+		auto p = RE::PlayerCharacter::GetSingleton();
+		for (auto loc = p ? p->GetCurrentLocation() : nullptr; loc; loc = loc->parentLoc) {
+			if (loc->HasKeywordString("LocTypeTemple") || loc->HasKeywordString("LocTypeCastle")) { v -= 0.35f; break; }
+			if (loc->HasKeywordString("LocTypeInn")) { v += 0.1f; break; }
+		}
+		return std::clamp(v, -1.0f, 1.0f);
+	}
+
+	// what it does to attraction: strongest with strangers; someone who knows you well hardly minds either way
+	float RevealEffect(RE::Actor* a, const Rel* r)
+	{
+		const int rv = Revealing();
+		if (rv <= 0 || !a) return 0.0f;
+		float familiar = 0.0f;
+		if (r) familiar = std::clamp(r->together / 20.0f + r->aff / 150.0f + (r->stage >= kPartner ? 0.4f : 0.0f), 0.0f, 1.0f);
+		return rv * RevealTaste(a) * 1.2f * (1.0f - 0.6f * familiar);
 	}
 
 	int OutfitAttraction()

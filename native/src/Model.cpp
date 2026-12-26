@@ -539,29 +539,64 @@ namespace HB
 		}
 		int tier = -1;
 		ForEachEffect(a, [&](RE::EffectSetting* mg) {
+			bool fromBis = false;
 			for (int i = 0; i < 5; ++i)
-				if (bis[i] && mg->GetFormID() == bis[i]) tier = std::max(tier, i);
-			if (tier < 0) {   // Dirt and Blood and similar: by name ("Dirt 1".."Dirt 4")
+				if (bis[i] && mg->GetFormID() == bis[i]) { tier = std::max(tier, i); fromBis = true; }
+			// (1.2.5) also when Bathing in Skyrim runs alongside: before, its first effect hid every other mod's stage
+			if (!fromBis) {   // Dirt and Blood and similar: by name ("Dirt 1".."Dirt 4")
 				const auto n = Lower(mg->GetFullName());
 				if (n.find("over time") != std::string::npos) return;
+				// Bathing in Skyrim (and its add-ons) only by the FormIDs above: "Not Dirty", "Getting Dirty", the shader effects are no stage
+				auto file = mg->GetFile(0);
+				if (file && Lower(std::string(file->GetFilename())).find("bathing") != std::string::npos) return;
+				if (n.find("not ") != std::string::npos || n.find("getting") != std::string::npos || n.find("nicht") != std::string::npos) return;
 				if (n.find("dirt") != std::string::npos || n.find("schmutz") != std::string::npos || n.find("dreck") != std::string::npos) {
-					int lvl = 2;
+					int lvl = -1;   // only a name that says how dirty counts
+					// (1.2.5) Dirt and Blood's own names carry no digit: Slightly / Somewhat / Quite Dirty, Covered in Dirt
+					if (n.find("slightly") != std::string::npos) lvl = 1;
+					else if (n.find("somewhat") != std::string::npos) lvl = 2;
+					else if (n.find("quite") != std::string::npos) lvl = 3;
+					else if (n.find("covered") != std::string::npos || n.find("filthy") != std::string::npos) lvl = 4;
 					for (char c : n) if (c >= '1' && c <= '4') lvl = c - '0';
-					tier = std::max(tier, lvl);
+					if (lvl > 0) tier = std::max(tier, lvl);
 				}
 			}
 		});
 		return tier;
 	}
 
+	// (1.2.5) only Dirt and Blood's blood stages count (Bathing in Skyrim has none). Before, any effect with "blood"
+	// in its name did - vampire and werewolf abilities, other mods' spells, even Dirt and Blood's clean-state speech bonus,
+	// which is misnamed "Covered in blood" - and the penalty never went away. Bonuses (positive value changes) never count.
 	bool Bloody(RE::Actor* a)
 	{
-		bool b = false;
-		ForEachEffect(a, [&](RE::EffectSetting* mg) {
+		auto mt = a ? a->AsMagicTarget() : nullptr;
+		if (!mt) return false;
+		auto list = mt->GetActiveEffectList();
+		if (!list) return false;
+		for (auto ae : *list) {
+			if (!ae || ae->flags.any(RE::ActiveEffect::Flag::kInactive)) continue;
+			auto mg = ae->GetBaseObject();
+			if (!mg) continue;
 			const auto n = Lower(mg->GetFullName());
-			if ((n.find("blood") != std::string::npos || n.find("blutig") != std::string::npos) && n.find("ancient") == std::string::npos && n.find("silver") == std::string::npos) b = true;
-		});
-		return b;
+			if (n.find("blood") == std::string::npos && n.find("blutig") == std::string::npos) continue;
+			// from a Dirt and Blood plugin - or, when it was merged into another plugin, a blood stage by its name
+			// (Dirt and Blood has four: small/large bloodstains, quite bloody, covered in blood)
+			auto file = mg->GetFile(0);
+			const bool dirtMod = file && Lower(std::string(file->GetFilename())).find("dirt") != std::string::npos;
+			const bool stage = n.find("bloodstain") != std::string::npos || n.find("quite bloody") != std::string::npos ||
+			                   n.find("covered in blood") != std::string::npos || n.find("blutig") != std::string::npos;
+			if (!dirtMod && !stage) continue;
+			if (n.find("disease") != std::string::npos || n.find("vampir") != std::string::npos || n.find("werewolf") != std::string::npos ||
+			    n.find("swimming") != std::string::npos) continue;   // Dirt and Blood's "SwimmingBlood" washes it off
+			const auto arch = mg->GetArchetype();
+			// a side effect, not a stage: Dirt and Blood's speech penalty/bonus is called "Covered in Blood" too and also comes with plain dirt
+			if (arch == RE::EffectArchetypes::ArchetypeID::kPeakValueModifier) continue;
+			const bool valueChange = arch == RE::EffectArchetypes::ArchetypeID::kValueModifier || arch == RE::EffectArchetypes::ArchetypeID::kPeakValueModifier;
+			if (valueChange && !mg->IsDetrimental() && ae->magnitude > 0.0f) continue;   // a bonus, not blood
+			return true;
+		}
+		return false;
 	}
 
 	bool Scented(RE::Actor* a)
@@ -595,7 +630,7 @@ namespace HB
 		int jewels = 0;
 		bool mara = false;
 		const bool dressed = p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody) != nullptr;
-		if (!dressed) add("Barely dressed", -15);
+		if (!dressed) add("Barely dressed", -5);   // (1.2.5) the rest depends on who looks: RevealEffect
 		for (auto& [obj, data] : p->GetInventory()) {
 			if (!obj || !data.second || !data.second->IsWorn() || !obj->IsArmor()) continue;
 			gear += static_cast<float>(std::max(0, obj->GetGoldValue()));
@@ -641,6 +676,7 @@ namespace HB
 		if (r) v += r->desire * 0.15f + r->aff * 0.05f + r->spark - r->fear * 0.5f;
 		v += MenaceEffect(a, r);   // fearsome looks: the bold are drawn in, the shy shrink back
 		v += StyleEffect(a, r);    // her taste in your armor: Dwemer, Elven, Imperial … divides opinions
+		v += RevealEffect(a, r);   // (1.2.5) skin: desire draws some in, the shy and the proper are put off
 		if (const auto lm = GetLegendeMod(a); lm.valid) v += lm.attraction + lm.charm * 0.5f;   // your reputation (Legende)
 		// beer goggles: after a few drinks you look better than you are (the mean drunk sees no one kindly)
 		if (const int dl = DrunkLevel(a); dl > 0) {
@@ -1356,7 +1392,10 @@ namespace HB
 	namespace
 	{
 		std::mutex g_speechLock;
-		std::unordered_map<RE::FormID, RE::BSSoundHandle> g_speech;
+		// (1.2.5) with the time the line ends: the game gives a finished sound's number to the next sound it plays (any
+		// voice, any effect) - a handle kept past its end would cut off someone else's sound
+		struct Speech { RE::BSSoundHandle h; std::chrono::steady_clock::time_point until; };
+		std::unordered_map<RE::FormID, Speech> g_speech;
 		std::unordered_map<RE::FormID, std::uint32_t> g_lipGen;   // a lip track runs only while its number is current
 
 		std::uint32_t LipGen(RE::FormID id)
@@ -1370,12 +1409,13 @@ namespace HB
 		void CutSpeech(RE::FormID id)
 		{
 			RE::BSSoundHandle h;
+			bool ours = false;
 			{
 				std::scoped_lock l(g_speechLock);
 				++g_lipGen[id];
-				if (auto it = g_speech.find(id); it != g_speech.end()) { h = it->second; g_speech.erase(it); }
+				if (auto it = g_speech.find(id); it != g_speech.end()) { h = it->second.h; ours = std::chrono::steady_clock::now() < it->second.until; g_speech.erase(it); }
 			}
-			if (h.IsValid() && h.IsPlaying()) { h.FadeOutAndRelease(120); spdlog::info("voice: line cut off ({:08X})", id); }
+			if (ours && h.IsValid() && h.IsPlaying()) { h.FadeOutAndRelease(120); spdlog::info("voice: line cut off ({:08X})", id); }
 			auto a = RE::TESForm::LookupByID<RE::Actor>(id);
 			auto fd = a && a->Is3DLoaded() ? a->GetFaceGenAnimationData() : nullptr;
 			if (!fd) return;
@@ -1460,7 +1500,7 @@ namespace HB
 		if (!std::filesystem::exists("Data\\" + rel)) { spdlog::info("voice: no recording {}", rel); return 0.0f; }   // text only
 		const float secs = WavSeconds("Data\\" + rel);
 		const RE::FormID id = a->GetFormID();
-		auto play = [id, rel] {
+		auto play = [id, rel, secs] {
 			CutSpeech(id);   // a new line replaces the one still playing - never two voices from one mouth
 			auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
 			auto audio = RE::BSAudioManager::GetSingleton();
@@ -1478,7 +1518,7 @@ namespace HB
 			const bool ok = h.Play();
 			spdlog::info("voice {} -> {}", rel, ok);
 			if (ok) {
-				{ std::scoped_lock l(g_speechLock); g_speech[id] = h; }
+				{ std::scoped_lock l(g_speechLock); g_speech[id] = { h, std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(secs * 1000.0f) + 300) }; }
 				LipSync(id, "Data\\" + rel);
 			}
 		};
@@ -1736,6 +1776,131 @@ namespace HB
 		Quote(a, Pick(FirstPool(bits)), 1);
 		Face(a, "love", 6);
 		return true;
+	}
+
+	// (1.2.5) Fertility Mode Reloaded: Heartbound only listens to its events (HB_Main) and never changes anything there.
+	// A child with someone Heartbound knows becomes a moment of its own; a child with someone else costs trust.
+	namespace
+	{
+		// 1/2 joy, 3/4 surprised, 5/6 worried (odd: {he} carries it, even: you do), 7 born, 8 lost,
+		// 9 {he} carries someone else's, 10 you have a child with someone else, 11 {he} fathered someone else's
+		const std::vector<const char*> kBabyJoyHis = {
+			"I'm carrying your child. I wanted you to be the first to know.", "We're going to be parents. I can hardly believe it." };
+		const std::vector<const char*> kBabyJoyYours = { "You're with child? Our child? Come here - I've never been so happy." };
+		const std::vector<const char*> kBabySurpHis = { "I'm with child. Yours. I don't know whether to laugh or cry - maybe both." };
+		const std::vector<const char*> kBabySurpYours = { "A baby? Ours? Give me a moment... Yes. Yes, this is good." };
+		const std::vector<const char*> kBabyWorryHis = { "I'm with child... and it's yours. I don't know what we do now." };
+		const std::vector<const char*> kBabyWorryYours = { "You're carrying my child? Then we need to talk about what we are to each other." };
+		const std::vector<const char*> kBabyBorn = { "Look at our little one. I didn't know I could love anyone this much.", "We made a family, you and I." };
+		const std::vector<const char*> kBabyLost = { "I keep thinking about the little one we lost. Stay with me tonight.", "I wanted that child too. I'm so sorry." };
+		const std::vector<const char*> kBabyNotYours = { "I should have told you myself... the child isn't yours. I'm sorry." };
+		const std::vector<const char*> kBabyNotMine = { "A child - with someone else. I thought we had something. I need time." };
+		const std::vector<const char*> kBabyFathered = { "You should hear it from me first... another woman is carrying my child." };
+		const std::vector<const char*>* BabyPool(int news)
+		{
+			switch (news) {
+			case 1: return &kBabyJoyHis; case 2: return &kBabyJoyYours; case 3: return &kBabySurpHis; case 4: return &kBabySurpYours;
+			case 5: return &kBabyWorryHis; case 6: return &kBabyWorryYours; case 7: return &kBabyBorn; case 8: return &kBabyLost;
+			case 9: return &kBabyNotYours; case 10: return &kBabyNotMine; case 11: return &kBabyFathered; default: return nullptr;
+			}
+		}
+		const char* BabyFace(int news) { return news <= 4 || news == 7 ? "love" : news <= 6 ? "puzzled" : news == 8 ? "sad" : news == 10 ? "hurt" : "sad"; }
+
+		// face to face now, or the next time you meet ({he} comes over to tell you)
+		void BabyTell(RE::Actor* a, Rel& r, int news)
+		{
+			if (InReach(a, 300.0f)) { Quote(a, Pick(*BabyPool(news)), news >= 8 ? 2 : 1); Face(a, BabyFace(news), 6); r.babyNews = 0; }
+			else r.babyNews = static_cast<std::uint8_t>(news);
+		}
+	}
+
+	bool BabyWords(RE::Actor* a, Rel& r)
+	{
+		if (!a || !r.babyNews) return false;
+		const int news = r.babyNews;
+		r.babyNews = 0;
+		Quote(a, Pick(*BabyPool(news)), news >= 8 ? 2 : 1);
+		Face(a, BabyFace(news), 6);
+		return true;
+	}
+
+	void FertilityEvent(RE::Actor* mother, RE::Actor* father, int kind)
+	{
+		if (HBOff() || !mother || kind < 1 || kind > 4) return;
+		std::scoped_lock l(g_lock);
+		const double now = Now();
+		// a miscarriage or a baby lost in a fight names only the mother: the other parent is whoever Heartbound knows it with
+		if (kind == 3 && !father) {
+			if (mother->IsPlayerRef()) {
+				double best = -1e9;
+				for (auto& [id, r] : g_rels)
+					if ((r.babyState == 1 || r.babyState == 2) && r.babyWho == 2 && r.babyDay > best)
+						if (auto a = RE::TESForm::LookupByID<RE::Actor>(id)) { father = a; best = r.babyDay; }
+			} else if (Rel* m = FindRel(mother->GetFormID()); m && (m->babyState == 1 || m->babyState == 2) && m->babyWho == 1)
+				father = P();
+			if (!father) return;
+		}
+		const bool pm = mother->IsPlayerRef(), pf = father && father->IsPlayerRef();
+		if (pm || pf) {
+			RE::Actor* other = pm ? father : mother;
+			Rel* rp = other && !other->IsPlayerRef() ? FindRel(other->GetFormID()) : nullptr;
+			const bool known = rp && (rp->stage >= kFriend || rp->affair || rp->fwb);
+			if (known) {
+				Rel& r = *rp;
+				const int who = pm ? 2 : 1;
+				if (kind == 1) {
+					if (r.babyState == 1 && now - r.babyDay < 30.0) return;   // the same child reported again
+					r.babyState = 1; r.babyWho = static_cast<std::uint8_t>(who); r.babyDay = now; r.babyCare = now;
+					const bool committed = r.stage >= kEngaged, partner = r.stage == kPartner;
+					if (committed) { Gain(r.aff, 8); Gain(r.trust, 6); Add(r.content, 10.0f); }
+					else if (partner) { Gain(r.aff, 5); Gain(r.trust, 4); Add(r.content, 5.0f); }
+					else Gain(r.trust, 2);
+					Toast(Fill(who == 1 ? "{n} is expecting your child." : "You are expecting {n}'s child.", other), 1);
+					spdlog::info("fertility: {} - a child together ({}, stage {})", Name(other), who == 1 ? "she carries it" : "you carry it", r.stage);
+					BabyTell(other, r, (committed ? 1 : partner ? 3 : 5) + (who == 2 ? 1 : 0));
+				} else if (kind == 2) {
+					if (r.babyState == 2 && now - r.babyBornDay < 1.0) return;
+					r.babyState = 2; r.babyBornDay = now;
+					if (r.children < 250) ++r.children;
+					Gain(r.aff, 10); Gain(r.trust, 10); Add(r.content, 15.0f);
+					Toast(Fill("Your child with {n} is born.", other), 4);
+					spdlog::info("fertility: {} - your child is born ({} together)", Name(other), r.children);
+					BabyTell(other, r, 7);
+				} else if (kind == 3) {
+					if (r.babyState != 1 && r.babyState != 2) return;
+					r.babyState = 3;
+					Gain(r.trust, 4); Add(r.content, -5.0f);
+					Toast(Fill("You and {n} lost the child you were expecting.", other), 2);
+					spdlog::info("fertility: {} - the child was lost", Name(other));
+					BabyTell(other, r, 8);
+				} else if (r.babyState == 1) r.babyState = 0;   // cleared in Fertility Mode's menu: no words
+				return;
+			}
+			// you are expecting a child with someone who is not your partner: your partners are hurt
+			if (kind != 1 || !Cfg("jealousy")) return;
+			for (auto& [id, r] : g_rels) {
+				if (r.stage < kPartner || r.heartbroken || (other && id == other->GetFormID())) continue;
+				auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+				if (!a || a->IsDead()) continue;
+				Gain(r.trust, -10); Add(r.jeal, 15.0f); Add(r.content, -15.0f); r.lastHurt = now;
+				Toast(Fill("{n} has heard about your child with someone else.", a), 3);
+				spdlog::info("fertility: {} is hurt - a child of yours with someone else", Name(a));
+				BabyTell(a, r, 10);
+			}
+			return;
+		}
+		// someone you are with is expecting a child with someone else (or fathered one)
+		if (kind != 1) return;
+		for (RE::Actor* a : { mother, father }) {
+			if (!a) continue;
+			Rel* rp = FindRel(a->GetFormID());
+			if (!rp || rp->stage < kPartner || rp->heartbroken) continue;
+			Rel& r = *rp;
+			Gain(r.aff, -5); Add(r.content, -20.0f); Gain(r.trust, -6);
+			Toast(Fill(a == mother ? "{n} is expecting a child - and it isn't yours." : "{n} has fathered a child with someone else.", a), 2);
+			spdlog::info("fertility: {} - a child with someone else", Name(a));
+			BabyTell(a, r, a == mother ? 9 : 11);
+		}
 	}
 
 	// level 0 flirt, 1 kiss/hug, 2 intimacy. Returns the number of jealous witnesses.

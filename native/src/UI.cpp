@@ -318,7 +318,8 @@ namespace HB::UI
 				const auto autoL = AutoLook(o);
 				const std::string id = std::to_string(o->GetFormID());
 				items.push_back({ "header", "", o->GetName() });
-				const std::string how = own ? Tr("Your own value.") : (autoL.why.empty() ? Tr("Automatic.") : Tf("Automatic ({0}).", { Tr(autoL.why) }));
+				const std::string why = own ? autoL.why : l.why;   // (1.2.5) the value from an Outfits file has its own reason
+				const std::string how = own ? Tr("Your own value.") : (why.empty() ? Tr("Automatic.") : Tf("Automatic ({0}).", { Tr(why) }));
 				Item a;
 				a.kind = "number"; a.id = "fit:" + id + ":a"; a.label = "Attraction"; a.hint = how + " " + Tr("Fine and elegant clothes attract, rags put people off.");
 				a.value = l.attr; a.min = -10; a.max = 10; a.step = 1;
@@ -327,9 +328,11 @@ namespace HB::UI
 				f.kind = "number"; f.id = "fit:" + id + ":f"; f.label = "Fear"; f.hint = how + " " + Tr("The bold like it, the shy shrink back.");
 				f.value = l.fear; f.min = 0; f.max = 30; f.step = 1;
 				items.push_back(f);
+				if (l.reveal > 0) items.push_back({ "info", "", Tf("Revealing: {0} of 10. Desire draws some people in - the shy and the proper are put off, above all in a temple or a castle.", { std::to_string(l.reveal) }) });   // (1.2.5)
 				if (own) items.push_back({ "action", "fitreset:" + id, "Back to automatic", "Use Heartbound's own estimate for this piece." });
 			}
-			items.push_back({ "info", "", "Like in Fable, what you wear makes you attractive or fearsome. Heartbound guesses from the material; for armor from other mods you can set your own values – they are kept for that piece." });
+			if (!pieces.empty() && Revealing() >= 10) items.push_back({ "info", "", "Nothing on your body: some like what they see, others look away." });   // (1.2.5)
+			items.push_back({ "info", "", "Like in Fable, what you wear makes you attractive or fearsome. Fine clothes attract more than armor. Heartbound guesses from the material, the name and the Outfit Recognition Framework; for pieces from other mods you can set your own values – they are kept for that piece." });
 			return "{\"type\":\"title\",\"title\":\"Your outfit\",\"subtitle\":\"Left/Right changes a value\"}";
 		}
 

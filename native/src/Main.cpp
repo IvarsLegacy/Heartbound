@@ -48,6 +48,7 @@ namespace
 	void PSceneEnded(SFT*, RE::Actor* a, RE::BSFixedString kind) { SceneEnded(a, Low(kind).c_str()); }
 	std::int32_t PReportIntimacy(SFT*, RE::Actor* a, std::int32_t level) { return ReportIntimacy(a, level); }
 	void PFirstTime(SFT*, RE::Actor* a, std::int32_t bits, bool speakNow) { FirstTime(a, bits, speakNow); }
+	void PFertility(SFT*, RE::Actor* mother, RE::Actor* father, std::int32_t kind) { FertilityEvent(mother, father, kind); }   // (1.2.5)
 	void PAddJealousy(SFT*, RE::Actor* a, float amount) { AddJealousy(a, amount); }
 	void PGiftItem(SFT*, RE::Actor* a, RE::TESForm* f, std::int32_t n) { GiftItem(a, f, n); }
 	void PGiftDone(SFT*, RE::Actor* a) { GiftDone(a); }
@@ -70,6 +71,9 @@ namespace
 		if (k == "attraction") return Attraction(a);
 		if (k == "charm") return Charm();
 		if (k == "leads") return static_cast<float>(LeadsScene(a));   // (1.1) 1 they lead, 0 you, -1 OStim decides
+		// (1.2.5) the character, also for someone Heartbound has not met yet
+		if (k == "libido") return static_cast<float>(GetTraits(a).libido);
+		if (k == "pers") return static_cast<float>(GetTraits(a).pers);
 		auto r = FindRel(a->GetFormID());
 		if (!r) return 0;
 		if (k == "aff") return r->aff;
@@ -77,8 +81,6 @@ namespace
 		if (k == "desire") return r->desire;
 		if (k == "jeal") return r->jeal;
 		if (k == "affair") return r->affair ? 1.0f : 0.0f;
-		if (k == "libido") return static_cast<float>(GetTraits(a).libido);
-		if (k == "pers") return static_cast<float>(GetTraits(a).pers);
 		if (k == "stage") return static_cast<float>(r->stage);
 		if (k == "friend") return static_cast<float>(r->friendMode);   // (1.1) friendship
 		if (k == "flevel") return static_cast<float>(r->fLevel);
@@ -108,6 +110,8 @@ namespace
 	void PImportORomance(SFT*, RE::Actor* a, float love, std::int32_t part, float like, float hate) { ImportORomance(a, love, part, like, hate); }
 	bool PNeedsImport(SFT*) { return !g_imported; }
 	void PMarkImported(SFT*) { g_imported = true; }
+	RE::TESObjectREFR* PDateSpot(SFT*, RE::Actor* a) { return a ? DateSpotFor(a) : nullptr; }
+	RE::BSFixedString PDateSpotName(SFT*, RE::TESObjectREFR* s) { return DateSpotName(s).c_str(); }
 	void PSetMeetingSpot(SFT*, RE::Actor* a, RE::TESObjectREFR* spot, RE::BSFixedString place, std::int32_t type) { SetMeetingSpot(a, spot, place.c_str(), type); }
 	void PMeetingDone(SFT*, RE::Actor* a, std::int32_t result) { MeetingDone(a, result); }
 	RE::Actor* PGetMeetingActor(SFT*)
@@ -333,6 +337,15 @@ namespace
 		SKSE::GetTaskInterface()->AddTask([a, s] { std::scoped_lock l(Lock()); BondDebug(a, s); });
 	}
 	void PFrameScene(SFT*, RE::Actor* a) { SKSE::GetTaskInterface()->AddTask([a] { UI::FrameScene(a); }); }
+	// (1.2.5) OSpotlight films OStim scenes itself (its own free-camera hooks and auto camera): then Heartbound leaves
+	// the scene camera alone instead of switching the free camera on and placing it as well (reported crash)
+	bool PSceneCameraByOther(SFT*)
+	{
+		const bool other = GetModuleHandleA("OSpotlight.dll") != nullptr;
+		static bool logged = false;
+		if (!logged) { logged = true; spdlog::info("scene camera: {}", other ? "OSpotlight installed - it films the scenes" : "Heartbound's own"); }
+		return other;
+	}
 	void PTestReport(SFT*, RE::BSFixedString t) { spdlog::info("TEST papyrus {}", GameStr(t.c_str())); }
 	void PSay(SFT*, RE::Actor* a, RE::BSFixedString key) { if (a) Say(a, Low(key).c_str()); }
 	void PToastKey(SFT*, RE::Actor* a, RE::BSFixedString key);
@@ -446,6 +459,7 @@ namespace
 		vm->RegisterFunction("SceneEnded", S, PSceneEnded);
 		vm->RegisterFunction("ReportIntimacy", S, PReportIntimacy);
 		vm->RegisterFunction("FirstTime", S, PFirstTime);
+		vm->RegisterFunction("Fertility", S, PFertility);
 		vm->RegisterFunction("AddJealousy", S, PAddJealousy);
 		vm->RegisterFunction("GiftItem", S, PGiftItem);
 		vm->RegisterFunction("GiftDone", S, PGiftDone);
@@ -462,6 +476,8 @@ namespace
 		vm->RegisterFunction("NeedsImport", S, PNeedsImport);
 		vm->RegisterFunction("MarkImported", S, PMarkImported);
 		vm->RegisterFunction("SetMeetingSpot", S, PSetMeetingSpot);
+		vm->RegisterFunction("DateSpot", S, PDateSpot);
+		vm->RegisterFunction("DateSpotName", S, PDateSpotName);
 		vm->RegisterFunction("MeetingDone", S, PMeetingDone);
 		vm->RegisterFunction("GetMeetingActor", S, PGetMeetingActor);
 		vm->RegisterFunction("GetMeetingSpot", S, PGetMeetingSpot);
@@ -491,6 +507,7 @@ namespace
 		vm->RegisterFunction("IsPromptOpen", S, PIsPromptOpen);
 		vm->RegisterFunction("DebugAction", S, PDebugAction);
 		vm->RegisterFunction("FrameScene", S, PFrameScene);
+		vm->RegisterFunction("SceneCameraByOther", S, PSceneCameraByOther);
 		vm->RegisterFunction("DebugBond", S, PDebugBond);
 		vm->RegisterFunction("EndSceneCamera", S, PEndSceneCamera);
 		vm->RegisterFunction("UserScene", S, PUserScene);
@@ -598,9 +615,17 @@ namespace
 		if (m->type == SKSE::MessagingInterface::kDataLoaded) {
 			LangLoad();
 			LoadSettings();
-			LoadSceneCatalog();
-			LoadWorkplaces();
-			LoadVoicePacks();
+			// (1.2.5) a broken file from another mod must never crash the game: each reader on its own, errors only logged
+			auto safe = [](const char* what, void (*fn)()) {
+				try { fn(); } catch (const std::exception& e) { spdlog::error("{}: skipped after an error ({})", what, e.what()); }
+				catch (...) { spdlog::error("{}: skipped after an error", what); }
+			};
+			safe("scenes", LoadSceneCatalog);
+			safe("workplaces", LoadWorkplaces);
+			safe("voice packs", LoadVoicePacks);
+			safe("profiles", LoadProfiles);
+			safe("date spots", LoadDateSpots);
+			safe("outfits", LoadOutfits);   // (1.2.5)
 			AwwwInit();   // (1.2.4)
 			RegisterHitSink();
 			RegisterDrinkSink();
@@ -611,6 +636,7 @@ namespace
 			AI::Start();
 			spdlog::info("Herzensband ready");
 		} else if (m->type == SKSE::MessagingInterface::kPostLoadGame || m->type == SKSE::MessagingInterface::kNewGame) {
+			LangRecheck();   // (1.2.5) before the pages are made
 			StartOnFirstGame("first load");
 			AI::SetBusy(false);
 			UI::inScene = false;

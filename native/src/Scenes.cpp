@@ -2,6 +2,7 @@
 // (kiss, hug, hold close, hold hands, carry, dance, cuddle). Ticked scenes are played; none ticked = automatic choice.
 #include "HB.h"
 
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -70,6 +71,7 @@ namespace HB
 						ws();
 						if (i < d.size() && d[i] == ':') ++i;
 						v.o.emplace_back(std::move(k), val(depth + 1));
+						if (v.o.size() > 200000) { i = d.size(); break; }
 					}
 				} else if (c == '[') {
 					v.t = J::kArr; ++i;
@@ -78,7 +80,12 @@ namespace HB
 						if (i >= d.size()) break;
 						if (d[i] == ']') { ++i; break; }
 						if (d[i] == ',') { ++i; continue; }
+						// (1.2.5) every turn must move on: a broken file (a '}' inside a list, too deep nesting) used to add
+						// empty entries forever until memory ran out (crash before the main menu)
+						const size_t before = i;
 						v.a.push_back(val(depth + 1));
+						if (i == before) { v.a.pop_back(); ++i; }
+						if (v.a.size() > 200000) { i = d.size(); break; }
 					}
 				} else {
 					v.t = J::kNum;
@@ -183,10 +190,18 @@ namespace HB
 		std::error_code ec;
 		for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
 			if (!it->is_regular_file() || Lower(it->path().extension().string()) != ".json") continue;
-			std::ifstream f(it->path(), std::ios::binary);
-			std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-			Parser p{ data };
-			const J root = p.val();
+			// (1.2.5) one broken or huge scene file must never stop the game: skip it and say which one
+			if (it->file_size(ec) > 4 * 1024 * 1024 || ec) { spdlog::info("scenes: skipped {} (too big or unreadable)", it->path().filename().string()); ec.clear(); continue; }
+			J root;
+			try {
+				std::ifstream f(it->path(), std::ios::binary);
+				std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+				Parser p{ data };
+				root = p.val();
+			} catch (const std::exception& e) {
+				spdlog::info("scenes: skipped {} ({})", it->path().filename().string(), e.what());
+				continue;
+			}
 			if (root.t != J::kObj) continue;
 			const J* actors = root.get("actors");
 			if (!actors || actors->a.size() != 2) continue;
@@ -311,6 +326,216 @@ namespace HB
 			AddWorkplace(std::move(w));
 		}
 	}
+
+	// ================================================================ (1.2.5) profiles: other mods give their own people a fixed character
+	// Data/SKSE/Plugins/Herzensband/Profiles/*.json - one profile, or { "plugin": "...", "profiles": [ ... ] }:
+	//   { "plugin": "Bathhouses.esp", "base": "0x000D62", "name": "Ylva",
+	//     "personality": "Playful", "likes": "flowers", "dislikes": "weapons", "libido": 55, "orientation": "bi", "poly": false,
+	//     "reunion": "...", "confess": "...", "invite": "..." }   (the three lines are optional)
+	// personality: Shy Passionate Romantic Playful Proud Devoted Bold Infatuated Commanding Domineering Clingy Fickle Aloof Guilt-tripping
+	// likes/dislikes: jewelry flowers food books weapons clothing potions; orientation: straight, bi, gay
+	namespace
+	{
+		struct DropProfile { std::string name, reunion, confess, invite; SpecialProfile p{}; };
+		std::deque<DropProfile> g_drop;   // deque: the pointers in p stay valid
+		int CatByName(const J* v, int def)
+		{
+			if (!v) return def;
+			const std::string s = Lower(v->s);
+			if (s.rfind("jewel", 0) == 0) return kCatJewelry;
+			if (s.rfind("flower", 0) == 0) return kCatFlowers;
+			if (s.rfind("food", 0) == 0) return kCatFood;
+			if (s.rfind("book", 0) == 0) return kCatBooks;
+			if (s.rfind("weapon", 0) == 0) return kCatWeapons;
+			if (s.rfind("cloth", 0) == 0) return kCatClothes;
+			if (s.rfind("potion", 0) == 0) return kCatPotions;
+			return def;
+		}
+		int PersByName(const J* v)
+		{
+			if (!v || v->s.size() < 3) return kRomantic;
+			const std::string s = Lower(v->s);
+			for (int i = 0; i < kPersCount; ++i) if (Lower(PersName(i)).rfind(s.substr(0, 4), 0) == 0) return i;
+			return kRomantic;
+		}
+		void AddDropProfile(const std::string& plugin, const J& o, const std::string& file)
+		{
+			const RE::FormID base = Resolve(plugin, o.get("base"));
+			if (!base || !RE::TESForm::LookupByID<RE::TESNPC>(base)) { spdlog::info("profile in {}: base not found (is {} active?)", file, plugin); return; }
+			for (auto& old : g_drop) if (old.p.base == base) { spdlog::info("profile in {}: {:08X} already has a profile", file, base); return; }
+			DropProfile& d = g_drop.emplace_back();
+			if (auto x = o.get("name")) d.name = x->s;
+			if (auto x = o.get("reunion")) d.reunion = x->s;
+			if (auto x = o.get("confess")) d.confess = x->s;
+			if (auto x = o.get("invite")) d.invite = x->s;
+			d.p.base = base;
+			d.p.name = d.name.c_str();
+			d.p.pers = PersByName(o.get("personality"));
+			d.p.likes = CatByName(o.get("likes"), kCatFlowers);
+			d.p.dislikes = CatByName(o.get("dislikes"), kCatWeapons);
+			if (d.p.dislikes == d.p.likes) d.p.dislikes = (d.p.likes + 1) % kCatCount;
+			d.p.libido = 50;
+			if (auto x = o.get("libido")) d.p.libido = std::clamp(std::atoi(x->s.c_str()), 0, 100);
+			d.p.orient = 1;
+			if (auto x = o.get("orientation")) {
+				const auto s = Lower(x->s);
+				if (s.rfind("straight", 0) == 0 || s.rfind("hetero", 0) == 0) d.p.orient = 0;
+				else if (s.rfind("gay", 0) == 0 || s.rfind("homo", 0) == 0 || s.rfind("lesb", 0) == 0) d.p.orient = 2;
+			}
+			d.p.poly = false;
+			if (auto x = o.get("poly")) d.p.poly = x->s == "true";
+			d.p.reunion = d.reunion.empty() ? nullptr : d.reunion.c_str();
+			d.p.confess = d.confess.empty() ? nullptr : d.confess.c_str();
+			d.p.invite = d.invite.empty() ? nullptr : d.invite.c_str();
+			spdlog::info("profile '{}' ({:08X}) from {}: {}, likes {}, dislikes {}, libido {}, orient {}{}", d.name, base, file, PersName(d.p.pers), d.p.likes, d.p.dislikes, d.p.libido, d.p.orient, d.p.invite ? ", invites" : "");
+		}
+		template <class F>
+		void ForJsonFiles(const char* folder, F&& fn)
+		{
+			const std::filesystem::path dir = std::filesystem::path("Data/SKSE/Plugins/Herzensband") / folder;
+			std::error_code ec;
+			if (!std::filesystem::exists(dir, ec)) return;
+			for (auto& f : std::filesystem::directory_iterator(dir, ec)) {
+				if (f.path().extension() != ".json") continue;
+				std::ifstream in(f.path(), std::ios::binary);
+				std::stringstream ss; ss << in.rdbuf();
+				const std::string d = ss.str();
+				Parser ps{ d };
+				fn(ps.val(), f.path().filename().string());
+			}
+		}
+	}
+
+	void LoadProfiles()
+	{
+		ForJsonFiles("Profiles", [](const J& root, const std::string& file) {
+			const J* pl = root.get("plugin");
+			if (auto list = root.get("profiles")) {
+				for (auto& o : list->a) {
+					const J* p2 = o.get("plugin");
+					if (p2 || pl) AddDropProfile((p2 ? p2 : pl)->s, o, file);
+				}
+			} else if (pl) AddDropProfile(pl->s, root, file);
+			else spdlog::info("profile file {} has no plugin", file);
+		});
+	}
+
+	const SpecialProfile* FindDropProfile(RE::FormID base)
+	{
+		for (auto& d : g_drop) if (d.p.base == base) return &d.p;
+		return nullptr;
+	}
+
+	// ================================================================ (1.2.5) date places: other mods offer a room for a date with their people
+	// Data/SKSE/Plugins/Herzensband/DateSpots/*.json:
+	//   { "plugin": "Bathhouses.esp", "spots": [ { "ref": "0x0012AB", "name": "the Silver Bath", "actors": ["0x000D62"], "chance": 100 } ] }
+	// ref: a placed marker where the date takes place; actors: base (or reference) FormIDs of the people who would meet you there
+	namespace
+	{
+		struct DateSpot { RE::FormID ref = 0; std::string name; std::vector<RE::FormID> actors; int chance = 100; };
+		std::vector<DateSpot> g_spots;
+	}
+
+	void LoadDateSpots()
+	{
+		ForJsonFiles("DateSpots", [](const J& root, const std::string& file) {
+			const J* pl = root.get("plugin");
+			const J* list = root.get("spots");
+			if (!list) { spdlog::info("date spot file {} has no spots", file); return; }
+			for (auto& o : list->a) {
+				const J* p2 = o.get("plugin");
+				const std::string plugin = p2 ? p2->s : pl ? pl->s : "";
+				DateSpot s;
+				s.ref = Resolve(plugin, o.get("ref"));
+				if (!s.ref || !RE::TESForm::LookupByID<RE::TESObjectREFR>(s.ref)) { spdlog::info("date spot in {}: ref not found (is {} active?)", file, plugin); continue; }
+				if (auto x = o.get("name")) s.name = x->s;
+				if (auto x = o.get("chance")) s.chance = std::clamp(std::atoi(x->s.c_str()), 0, 100);
+				if (auto x = o.get("actors")) for (auto& v : x->a) if (auto id = Resolve(plugin, &v)) s.actors.push_back(id);
+				if (s.actors.empty()) { spdlog::info("date spot '{}' in {}: no actors", s.name, file); continue; }
+				spdlog::info("date spot '{}' ({:08X}) from {}: {} people, chance {}", s.name, s.ref, file, s.actors.size(), s.chance);
+				g_spots.push_back(std::move(s));
+			}
+		});
+	}
+
+	// ================================================================ (1.2.5) outfits: how attractive, fearsome and revealing other mods' pieces are
+	// Data/SKSE/Plugins/Herzensband/Outfits/*.json:
+	//   { "plugin": "Apachii_DivineEleganceStore.esm",
+	//     "default": [2, 0, 0],                       every body piece of the plugin: [attraction -10..10, fear 0..30, reveal 0..10]
+	//     "words": { "gown": [7, 0, 0], "corset": [5, 0, 4] },   body pieces by name (part of the name, any case; the first that fits)
+	//     "items": { "0x000D62": [9, 0, 2] } }      one piece (FormID in the plugin) - wins over words and default
+	// The player's own values (Heartbound > Your outfit) win over all of it.
+	void LoadOutfits()
+	{
+		auto dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) return;
+		auto look = [](const J* v, const char* why) {
+			ItemLook l; l.why = why;
+			if (!v || v->a.empty()) return l;
+			l.attr = std::clamp(std::atoi(v->a[0].s.c_str()), -10, 10);
+			if (v->a.size() > 1) l.fear = std::clamp(std::atoi(v->a[1].s.c_str()), 0, 30);
+			if (v->a.size() > 2) l.reveal = std::clamp(std::atoi(v->a[2].s.c_str()), 0, 10);
+			return l;
+		};
+		ForJsonFiles("Outfits", [&](const J& root, const std::string& file) {
+			const J* pl = root.get("plugin");
+			if (!pl || pl->s.empty()) { spdlog::info("outfit file {} has no plugin", file); return; }
+			const auto* mod = dh->LookupModByName(pl->s);
+			if (!mod) { spdlog::info("outfit file {}: {} is not active", file, pl->s); return; }
+			const J* def = root.get("default");
+			const J* words = root.get("words");
+			int byDefault = 0, byWord = 0, byItem = 0;
+			if (def || words) {
+				for (auto o : dh->GetFormArray<RE::TESObjectARMO>()) {
+					if (!o || o->GetFile(0) != mod || !o->GetName() || !*o->GetName()) continue;
+					if (!o->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) continue;   // words and default: body pieces only (gloves, boots, jewelry by FormID)
+					std::string n = o->GetName();
+					for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+					bool done = false;
+					if (words)
+						for (auto& [w, v] : words->o) {
+							std::string lw = w;
+							for (auto& c : lw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+							if (!lw.empty() && n.find(lw) != std::string::npos) { SetDropLook(o->GetFormID(), look(&v, "its maker's value")); ++byWord; done = true; break; }
+						}
+					if (!done && def) { SetDropLook(o->GetFormID(), look(def, "its maker's value")); ++byDefault; }
+				}
+			}
+			if (auto items = root.get("items"))
+				for (auto& [id, v] : items->o) {
+					J key; key.s = id;
+					const RE::FormID fid = Resolve(pl->s, &key);
+					auto o = fid ? RE::TESForm::LookupByID<RE::TESObjectARMO>(fid) : nullptr;
+					if (!o) { spdlog::info("outfit file {}: {} is no armor in {}", file, id, pl->s); continue; }
+					SetDropLook(fid, look(&v, "its maker's value")); ++byItem;
+				}
+			spdlog::info("outfit file {} ({}): {} pieces by name, {} by default, {} by FormID", file, pl->s, byWord, byDefault, byItem);
+		});
+	}
+
+	RE::TESObjectREFR* DateSpotFor(RE::Actor* a)
+	{
+		auto base = a ? a->GetActorBase() : nullptr;
+		if (!base) return nullptr;
+		std::vector<const DateSpot*> fit;
+		for (auto& s : g_spots)
+			for (auto id : s.actors)
+				if (id == base->GetFormID() || id == a->GetFormID()) { fit.push_back(&s); break; }
+		if (fit.empty()) return nullptr;
+		const DateSpot* s = fit[static_cast<size_t>(Rand01() * fit.size()) % fit.size()];
+		if (Rand01() * 100.0f >= s->chance) return nullptr;
+		auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(s->ref);
+		if (ref) spdlog::info("date spot for {}: '{}'", Name(a), s->name);
+		return ref;
+	}
+
+	std::string DateSpotName(RE::TESObjectREFR* spot)
+	{
+		if (!spot) return {};
+		for (auto& s : g_spots) if (s.ref == spot->GetFormID()) return GameStr(s.name.c_str());
+		return {};
+	}
+
 
 	const Workplace* FindWorkplace(std::uint32_t hash)
 	{

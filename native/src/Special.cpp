@@ -100,6 +100,6 @@ namespace HB
 		const RE::FormID id = base->GetFormID();
 		for (const auto& p : kProfiles)
 			if (p.base == id) return &p;
-		return nullptr;
+		return FindDropProfile(id);   // (1.2.5) a profile another mod brings
 	}
 }

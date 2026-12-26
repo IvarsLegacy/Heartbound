@@ -1,0 +1,271 @@
+{
+  "plugin": "Apachii_DivineEleganceStore.esm",
+  "_about": "Heartbound values for Apachii Divine Elegance Store: [attraction, fear, reveal]. The first word that fits wins.",
+  "words": {
+    "underware": [
+      3,
+      0,
+      8
+    ],
+    "lingerie": [
+      4,
+      0,
+      8
+    ],
+    "bikini": [
+      3,
+      2,
+      9
+    ],
+    "towels": [
+      2,
+      0,
+      9
+    ],
+    "robe armor": [
+      3,
+      4,
+      0
+    ],
+    "robe black armor": [
+      3,
+      4,
+      0
+    ],
+    "outfit blue gold armor": [
+      4,
+      3,
+      0
+    ],
+    "outfit green armor": [
+      4,
+      3,
+      0
+    ],
+    "outfit purplesilver armor": [
+      4,
+      3,
+      0
+    ],
+    "wedding dress": [
+      9,
+      0,
+      0
+    ],
+    "ballgown": [
+      9,
+      0,
+      1
+    ],
+    "lady orianna": [
+      9,
+      0,
+      1
+    ],
+    "iris von everec": [
+      9,
+      0,
+      0
+    ],
+    "noble dress": [
+      8,
+      0,
+      0
+    ],
+    "henrietta": [
+      8,
+      0,
+      1
+    ],
+    "fashion": [
+      8,
+      0,
+      0
+    ],
+    "fairy gown": [
+      8,
+      0,
+      1
+    ],
+    "dress *": [
+      8,
+      0,
+      1
+    ],
+    "elise": [
+      8,
+      0,
+      1
+    ],
+    "sofia": [
+      8,
+      0,
+      1
+    ],
+    "evie": [
+      7,
+      0,
+      1
+    ],
+    "tera ": [
+      7,
+      0,
+      1
+    ],
+    "gypsy wench": [
+      4,
+      0,
+      5
+    ],
+    "gypsy": [
+      5,
+      0,
+      2
+    ],
+    "gothic dress": [
+      7,
+      1,
+      1
+    ],
+    "dress vampire": [
+      7,
+      2,
+      2
+    ],
+    "fairy dress": [
+      7,
+      0,
+      2
+    ],
+    "elven dress": [
+      7,
+      0,
+      1
+    ],
+    "winter": [
+      6,
+      0,
+      0
+    ],
+    "dress": [
+      6,
+      0,
+      0
+    ],
+    "dettlaff": [
+      7,
+      2,
+      0
+    ],
+    "hermos suit": [
+      7,
+      0,
+      0
+    ],
+    "suit": [
+      7,
+      0,
+      0
+    ],
+    "dandelion": [
+      6,
+      0,
+      0
+    ],
+    "priscilla outfit": [
+      6,
+      0,
+      0
+    ],
+    "syanna outfit": [
+      6,
+      0,
+      1
+    ],
+    "riding outfit": [
+      4,
+      0,
+      0
+    ],
+    "radovid": [
+      6,
+      1,
+      0
+    ],
+    "ornate robe": [
+      6,
+      0,
+      0
+    ],
+    "peacock robe": [
+      6,
+      0,
+      0
+    ],
+    "regis robe": [
+      5,
+      0,
+      0
+    ],
+    "olgierd": [
+      5,
+      1,
+      0
+    ],
+    "triss robe": [
+      6,
+      0,
+      1
+    ],
+    "sorceress": [
+      6,
+      0,
+      2
+    ],
+    "magus": [
+      5,
+      0,
+      0
+    ],
+    "wizard": [
+      3,
+      0,
+      0
+    ],
+    "robe": [
+      4,
+      0,
+      0
+    ],
+    "jacket": [
+      5,
+      0,
+      0
+    ],
+    "cowboy clothing": [
+      3,
+      0,
+      0
+    ],
+    "leather pants": [
+      3,
+      0,
+      1
+    ],
+    "huntress armor": [
+      2,
+      4,
+      3
+    ],
+    "pirate armor highheels": [
+      3,
+      3,
+      3
+    ],
+    "pirate": [
+      2,
+      3,
+      1
+    ]
+  }
+}

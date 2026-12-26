@@ -23,6 +23,14 @@ File:  SKSE/Plugins/Herzensband/Translations/TEMPLATE.json  (in the Heartbound d
 - Save as UTF-8 (any text editor that can save UTF-8: Notepad, Notepad++, VS Code).
   Keep it valid JSON: quotes inside a text are written \"  and a line break is \n.
 
+Or the same as a plain list, like the MCM files (TEMPLATE.txt, also in the download):
+- Name it after your language with .txt: GERMAN.txt, CHINESE.txt ...
+- One line per text:  English text<TAB>translation.  Replace the text after the TAB; never change
+  the English text in front of it. A line break inside a text is written \n.
+- Lines starting with # are notes and are ignored.
+- UTF-16 LE (like the MCM files) or UTF-8, both work.
+- If both a .json and a .txt exist for a language, the lines of the .txt win.
+
 Placeholders - keep them exactly as they are, you may move them within the sentence:
   {n}                 the person's name
   {he} {He} {him} {his} {His} {himself}
@@ -39,7 +47,9 @@ Placeholders - keep them exactly as they are, you may move them within the sente
 Some texts are a single word that is put together with others by the game ("Nearby", "jealous",
 "date", personality names, stage names, "tonight at {0}:00"). Translate them as short labels.
 
-Your language is picked from the game's language automatically. To test a translation in an
+Your language is picked from the game's language automatically. Many Chinese and Japanese games
+keep sLanguage=ENGLISH: then Heartbound looks at Skyrim's own names (races, people) and uses
+CHINESE or JAPANESE when they are written that way. To test a translation in an
 English game, put a file  language.txt  next to it containing just the name, e.g.  GERMAN
 (delete it again afterwards).
 

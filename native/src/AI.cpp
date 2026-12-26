@@ -134,6 +134,8 @@ namespace HB::AI
 						r->lastInit = now; realCooldown[a->GetFormID()] = RealNow() + 150.0; return true;
 					}
 				}
+				// (1.2.5) Fertility Mode: news about your child - {he} comes over to tell you
+				if (r->babyNews && BondMoment(a, *r)) { r->lastInit = now; realCooldown[a->GetFormID()] = RealNow() + 150.0; return true; }
 				if (r->heartbroken && r->stage < kPartner) continue;
 				// (1.1) someone who has come to like you asks by {himself}: "friends?" - only if {he} isn't hoping for more
 				if (!r->friendMode && r->stage < kPartner && !r->affair && !r->secret && r->fBond >= 35.0f && r->aff >= 30.0f && r->fear < 15.0f &&
@@ -549,15 +551,16 @@ namespace HB::AI
 			if (r && r->stage >= kPartner) continue;   // your partner shows it in other ways
 			const float fear = MenaceEffect(a, r);
 			const float style = StyleEffect(a, r);
+			const float skin = RevealEffect(a, r);   // (1.2.5)
 			const float att = Attraction(a);
 			const char* sym = nullptr;
 			if (fear <= -5.0f || (r && r->fear >= 20.0f)) sym = "fear";
 			else if (att >= 72.0f) sym = "hearts";
 			else if (att >= 58.0f) sym = "heart";
 			else if (FriendlyOnly(a) && Likeability(a) >= 62.0f) sym = "fheart";   // (1.1) not drawn to you that way - but likes you: a blue heart
-			else if (style <= -4.0f || (InterestAllowed(a) && att <= 12.0f)) sym = "disgust";   // she really dislikes what she sees
+			else if (style <= -4.0f || skin <= -5.0f || (InterestAllowed(a) && att <= 12.0f)) sym = "disgust";   // she really dislikes what she sees
 			if (!sym || (std::rand() % 100) >= 70) continue;
-			spdlog::info("pass-by: {} {} (attraction {:.0f}, style {:.1f}, fear {:.1f})", Name(a), sym, att, style, fear);
+			spdlog::info("pass-by: {} {} (attraction {:.0f}, style {:.1f}, fear {:.1f}, skin {:.1f})", Name(a), sym, att, style, fear, skin);
 			UI::EmoteSym(a, sym);
 			if (std::string_view(sym) == "fheart") { std::scoped_lock l(Lock()); FriendCare(a, GetRel(a), "passby", 1); }
 			lastAny = t;

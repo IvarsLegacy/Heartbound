@@ -1,0 +1,56 @@
+{
+  "plugin": "DivineAndDaedricRobes.esp",
+  "_about": "Divine and Daedric Robes: fine temple robes; the darker Daedric ones unsettle. [attraction, fear, reveal]",
+  "words": {
+    "dibella": [
+      6,
+      0,
+      2
+    ],
+    "boethiah": [
+      4,
+      4,
+      0
+    ],
+    "mehrunes": [
+      4,
+      5,
+      0
+    ],
+    "molag": [
+      4,
+      5,
+      0
+    ],
+    "namira": [
+      3,
+      5,
+      0
+    ],
+    "vaermina": [
+      4,
+      4,
+      0
+    ],
+    "peryite": [
+      3,
+      3,
+      0
+    ],
+    "hircine": [
+      4,
+      3,
+      0
+    ],
+    "malacath": [
+      3,
+      3,
+      0
+    ]
+  },
+  "default": [
+    5,
+    0,
+    0
+  ]
+}
