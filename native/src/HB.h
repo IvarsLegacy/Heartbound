@@ -409,7 +409,19 @@ namespace HB
 	void AwwwInit();     // (1.2.4) at kDataLoaded: Awww.esp there? then its touches count
 	void AwwwSync();     // (1.2.4) per-second pass: Heartbound's people get their rank in Awww, the hurt say no
 	void AwwwReset();
-	bool AwwwSceneActive();   // (1.2.4) an Awww pat scene is running right now
+	bool AwwwSceneActive();
+	// (1.2.7) OSL Aroused, OStim Afterglow & Desires, Post-Scene Aftercare (Compat.cpp)
+	void CompatInit();
+	bool OslThere();
+	float OslArousal(RE::Actor* a);                              // -1 without OSL Aroused
+	void OslNudge(RE::Actor* a, float by, const char* why);      // Heartbound moments OSL cannot see
+	float FeltDesire(RE::Actor* a, const Rel& r);                // desire, coloured by arousal
+	int AgHearts(RE::Actor* a);                                  // Afterglow hearts 1..5, -1 none
+	bool AgBusy(RE::Actor* a);                                   // Afterglow is about to talk to you through {him}
+	bool AftercareBath();                                        // Aftercare's bath runs on the player
+	std::string SkyrimNetJson(RE::Actor* a);
+	RE::FormID ConsortId();                                      // (1.2.7) Realmforge: partner/spouse shown at court
+	void RealmDeed(const std::string& deed);                     // (1.2.7) Realmforge: a deed of the ruler                     // (1.2.7) what SkyrimNet's AI is told about you two   // (1.2.4) an Awww pat scene is running right now
 	void SyncDialogueConditions();   // (1.2.2) "About us..." conditions: setting -> HB_AboutUsMode, stage -> HB_StageFaction rank
 	int ShownStage(const Rel& r);
 	int DirtTier(RE::Actor* a);
@@ -509,7 +521,9 @@ namespace HB
 	void LangLoad();                                     // Translations\<LANGUAGE>.json, once the game's data is loaded
 	void LangRecheck();                                  // (1.2.5) after the first save has loaded: guess the language again
 	bool LangActive();
-	const std::string& LangName();
+	std::string LangName();
+	void LangFramework(const char* language);            // (1.2.7) translation framework: language in effect for Heartbound
+	void LangConnectFramework(void (*cb)(const char*, const char*, void*));   // (1.2.7) kPostLoad; no framework: old behaviour
 	std::string Tr(const std::string& english);          // the translation, or the English text itself
 	std::string Tf(const char* english, std::initializer_list<std::string> args);   // translated, {0} {1} ... filled in
 	std::string TrGender(std::string s, bool female);    // {male|female} -> one of the two
@@ -522,6 +536,7 @@ namespace HB
 	namespace UI
 	{
 		void Init();
+		void ShowHudEarly();   // (1.2.7) a save loaded: the subtitle layer is shown before anyone speaks
 		bool Ready();
 		void OpenMain();
 		void OpenPerson(RE::Actor* a);
@@ -534,12 +549,15 @@ namespace HB
 		// Activate press slipping through (another mod got around the block) - Heartbound closes it and keeps its own
 		bool SkyrimDialogueOpened(RE::Actor* a);
 		void SkyrimDialogueClosed();
+		void GameMenuClosed();   // (1.2.6) a dialogue camera that waited for a menu goes back
 		bool PromptOpen();
 		bool Ask(RE::Actor* a, const std::string& action);   // false: no prompt needed (auto)
 		void Emote(RE::Actor* a, const char* mood);
 		void FrameScene(RE::Actor* npc);
 		float FreeRoom(RE::Actor* npc);   // smallest free distance around the two of you (12 directions, knee and hip height), max 200
 		void EndSceneCamera();
+		void SceneControls(bool started);   // (1.2.6) what our menu still held when a scene began comes back after it
+		void LangChanged();   // (1.2.7) language switched while playing: redraw an open menu
 		void CloseForInterruption(const char* why);   // (1.2.2) Skyrim dialogue / scene took over: our menu or question closes
 		void DebugCommand(const std::string& c);   // free camera: a clear view of the couple from the most open side of the room
 		void ShowToast(const std::string& text, int kind);
@@ -570,5 +588,6 @@ namespace HB
 		std::string QuietReport(RE::Actor* a);   // (1.2) test
 		std::vector<RE::Actor*> BedPartners();
 		std::vector<RE::Actor*> NearbyActors(float radius);
+		bool SkyrimNetAction(RE::Actor* a, const std::string& act, bool fire);   // (1.2.7)
 	}
 }

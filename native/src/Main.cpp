@@ -63,6 +63,14 @@ namespace
 		auto r = FindRel(a->GetFormID());
 		return r ? r->stage : 0;
 	}
+	// (1.2.7) for the OStim NPCs patch: a partner who does not share you is never picked for scenes with others
+	bool PKeepsFaithful(SFT*, RE::Actor* a)
+	{
+		if (!a || HBOff()) return false;
+		std::scoped_lock l(Lock());
+		auto r = FindRel(a->GetFormID());
+		return r && r->stage >= kPartner && !AcceptsOthers(a, *r);
+	}
 	float PGetStat(SFT*, RE::Actor* a, RE::BSFixedString key)
 	{
 		if (!a) return 0;
@@ -142,6 +150,7 @@ namespace
 	void PSetInScene(SFT*, bool b)
 	{
 		UI::inScene = b;
+		UI::SceneControls(b);   // (1.2.6) before the close below gives them back
 		if (b) UI::CloseForInterruption("a scene started");   // (1.2.2)
 	}
 	float PAttraction(SFT*, RE::Actor* a) { return a ? Attraction(a) : 0.0f; }
@@ -196,6 +205,12 @@ namespace
 		spdlog::info("TEST debug initiative {} {}", Name(a), act.c_str());
 		SendEvent("HB_Initiative", Low(act).c_str(), 0, a);
 	}
+	// (1.2.7) SkyrimNet (HB_SkyrimNet.psc): its decorator and the actions its AI may choose
+	RE::Actor* PGetConsort(SFT*) { const auto id = ConsortId(); return id ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr; }
+	void PRealmDeed(SFT*, RE::BSFixedString deed) { RealmDeed(Low(deed)); }
+	RE::BSFixedString PSkyrimNetJson(SFT*, RE::Actor* a) { return SkyrimNetJson(a).c_str(); }
+	bool PSkyrimNetCan(SFT*, RE::Actor* a, RE::BSFixedString act) { return AI::SkyrimNetAction(a, Low(act), false); }
+	bool PSkyrimNetDo(SFT*, RE::Actor* a, RE::BSFixedString act) { return AI::SkyrimNetAction(a, Low(act), true); }
 	void POpenPerson(SFT*, RE::Actor* a) { if (a) UI::OpenPerson(a); }
 	void POpenTalk(SFT*, RE::Actor* a) { if (a) UI::OpenTalk(a); }
 	void PHoldStarted(SFT*, RE::Actor* a) { if (a) { g_holdId = a->GetFormID(); g_holdSince = std::chrono::steady_clock::now(); } }
@@ -468,6 +483,7 @@ namespace
 		vm->RegisterFunction("Toast", S, PToast);
 		vm->RegisterFunction("Quote", S, PQuote);
 		vm->RegisterFunction("GetStage", S, PGetStage);
+		vm->RegisterFunction("KeepsFaithful", S, PKeepsFaithful);
 		vm->RegisterFunction("GetStat", S, PGetStat);
 		vm->RegisterFunction("GetSetting", S, PGetSetting);
 		vm->RegisterFunction("SetSetting", S, PSetSetting);
@@ -496,6 +512,11 @@ namespace
 		vm->RegisterFunction("DebugInitiative", S, PDebugInitiative);
 		vm->RegisterFunction("DebugFriend", S, PDebugFriend);
 		vm->RegisterFunction("OpenPerson", S, POpenPerson);
+		vm->RegisterFunction("SkyrimNetJson", S, PSkyrimNetJson);
+		vm->RegisterFunction("GetConsort", S, PGetConsort);
+		vm->RegisterFunction("RealmDeed", S, PRealmDeed);
+		vm->RegisterFunction("SkyrimNetCan", S, PSkyrimNetCan);
+		vm->RegisterFunction("SkyrimNetDo", S, PSkyrimNetDo);
 		vm->RegisterFunction("OpenTalk", S, POpenTalk);
 		vm->RegisterFunction("HoldStarted", S, PHoldStarted);
 		vm->RegisterFunction("HoldEnded", S, PHoldEnded);
@@ -555,6 +576,28 @@ namespace
 		UI::Init();
 		AI::SetInGame();
 		spdlog::info("Heartbound started ({})", why);
+		// (1.2.6) Nexus: "I don't hear a single voice". Heartbound's own recordings are not where Skyrim reads them: say so once,
+		// on screen and in the log, instead of staying silent (the lines are then shown as text only)
+		if (Cfg("voice")) {
+			bool found = false;
+			std::error_code ec;
+			for (const char* f : { "femaleeventoned", "femalesultry", "femaleyoungeager" }) {
+				const auto dir = std::filesystem::path("Data/Sound/Voice/Heartbound") / f;
+				if (!std::filesystem::is_directory(dir, ec)) continue;
+				for (auto& e : std::filesystem::directory_iterator(dir, ec))
+					if (e.path().extension() == ".wav") { found = true; break; }
+				if (found) break;
+			}
+			if (found) spdlog::info("voices: Heartbound's recordings found");
+			else {
+				spdlog::warn("voices: NO recordings found in Data/Sound/Voice/Heartbound - everyone speaks in text only. Is Heartbound installed completely (Sound folder)?");
+				std::thread([] {
+					std::this_thread::sleep_for(std::chrono::seconds(15));
+					if (auto ti = SKSE::GetTaskInterface())
+						ti->AddTask([] { Toast("Heartbound: no voice recordings found (Data/Sound/Voice/Heartbound). Lines are shown as text only - please reinstall Heartbound.", 2); spdlog::info("voices: note shown on screen"); });
+				}).detach();
+			}
+		}
 	}
 
 	// merchants stock Heartbound's romantic gifts: when you talk to a vendor, the shop chest gets a few
@@ -566,6 +609,16 @@ namespace
 			// (1.2.2) a loading screen closed with the player in the world (also 'coc' from the main menu, which sends no load message)
 			if (ev && !ev->opening && ev->menuName == RE::LoadingMenu::MENU_NAME)
 				if (auto pl = RE::PlayerCharacter::GetSingleton(); pl && pl->GetParentCell()) StartOnFirstGame("loading screen closed");   // the cell, not the 3D: after coc the 3D can follow seconds later
+			// (1.2.6) Nexus: "hard freeze when my spouse approached just as I was opening the inventory" - her question was
+			// still open behind the inventory, a key there answered it and her hug started inside the paused menu.
+			// A game menu opening now closes our question (as a Skyrim dialogue does); the scene itself waits for menus too.
+			if (ev && ev->opening)
+				for (auto m : { RE::InventoryMenu::MENU_NAME, RE::MagicMenu::MENU_NAME, RE::MapMenu::MENU_NAME, RE::JournalMenu::MENU_NAME,
+						 RE::TweenMenu::MENU_NAME, RE::StatsMenu::MENU_NAME, RE::ContainerMenu::MENU_NAME, RE::BarterMenu::MENU_NAME,
+						 RE::FavoritesMenu::MENU_NAME, RE::LockpickingMenu::MENU_NAME, RE::BookMenu::MENU_NAME, RE::SleepWaitMenu::MENU_NAME,
+						 RE::GiftMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME, RE::TrainingMenu::MENU_NAME })
+					if (ev->menuName == m && UI::PromptOpen()) { UI::CloseForInterruption((std::string(m) + " opened").c_str()); break; }
+			if (ev && !ev->opening) UI::GameMenuClosed();
 			if (!ev || ev->menuName != RE::DialogueMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
 			if (!ev->opening) { UI::SkyrimDialogueClosed(); return RE::BSEventNotifyControl::kContinue; }
 			try {
@@ -611,7 +664,14 @@ namespace
 
 	void OnMessage(SKSE::MessagingInterface::Message* m)
 	{
-		if (m->type == SKSE::MessagingInterface::kPostLoad) AwwwListen();   // (1.2.4) Awww sends its API at kPostPostLoad
+		if (m->type == SKSE::MessagingInterface::kPostLoad) {
+			AwwwListen();
+			// (1.2.7) Polyglot - In-Game Translation Framework (Skyrim-Slot\Translation-Framework-Spec.md): soft dependency
+			LangConnectFramework([](const char*, const char* language, void*) {
+				LangFramework(language);
+				UI::LangChanged();
+			});
+		}   // (1.2.4) Awww sends its API at kPostPostLoad
 		if (m->type == SKSE::MessagingInterface::kDataLoaded) {
 			LangLoad();
 			LoadSettings();
@@ -627,6 +687,7 @@ namespace
 			safe("date spots", LoadDateSpots);
 			safe("outfits", LoadOutfits);   // (1.2.5)
 			AwwwInit();   // (1.2.4)
+			CompatInit();   // (1.2.7)
 			RegisterHitSink();
 			RegisterDrinkSink();
 			VoiceCensus();
@@ -640,6 +701,7 @@ namespace
 			StartOnFirstGame("first load");
 			AI::SetBusy(false);
 			UI::inScene = false;
+			UI::ShowHudEarly();
 			g_lifeResync = true;
 			g_holdId = 0;
 			ResetDrinks();
@@ -653,7 +715,7 @@ using namespace std::literals;
 // one DLL for SE 1.5.97 and AE 1.6.x: all game addresses come from the Address Library (no fixed offsets),
 // version-dependent structs go through CommonLibSSE-NG's runtime accessors. VR is not supported (Prisma UI/OStim).
 SKSEPluginInfo(
-	.Version = { 1, 1, 0, 0 },
+	.Version = { 1, 2, 7, 0 },
 	.Name = "HerzensbandCore"sv,
 	.Author = "LencevioX"sv,
 	.SupportEmail = ""sv,
@@ -661,6 +723,9 @@ SKSEPluginInfo(
 	.RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary
 )
 #endif
+
+// (1.2.7) for Realmforge (GetProcAddress on HerzensbandCore.dll): FormID of the player's partner or spouse at court, 0 = none
+extern "C" __declspec(dllexport) std::uint32_t Heartbound_GetConsort() { return HB::ConsortId(); }
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface* skse)
 {

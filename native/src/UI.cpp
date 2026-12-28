@@ -116,7 +116,17 @@ namespace HB::UI
 			for (auto& [id, r] : AllRels())
 				if (r->stage >= kAcquaint) ++people;
 			items.push_back({ "header", "", "Heartbound" });
-			items.push_back({ "nav", "nav:people", "Your relationships", "Everyone who holds a place in your heart.", std::to_string(people) });
+			{   // (1.2.6) Nexus wish: Pause right on the first page of H, not only in the MCM - H, Enter, done
+				Item it;
+				it.kind = "toggle";
+				it.key = "paused";
+				it.id = "set:paused";
+				it.label = "Pause Heartbound";
+				it.hint = "On: nobody approaches you, comments or starts anything - for long quest conversations. Your menu still works. Switch it off again afterwards.";
+				it.value = Cfg("paused");
+				items.push_back(it);
+			}
+			items.push_back({ "nav", "nav:people", "Your relationships","Everyone who holds a place in your heart.", std::to_string(people) });
 			items.push_back({ "nav", "nav:gestures", "Gestures", "Wink, blow a kiss, dance … everyone nearby reacts." });
 			items.push_back({ "nav", "nav:outfit", "Your outfit", "How attractive or fearsome each piece you wear looks – set your own values." });
 			if (g_rdv.active) items.push_back({ "danger", "act:cancel_date", "Cancel date", "Better to cancel than to stand them up – it still costs some affection." });
@@ -169,6 +179,8 @@ namespace HB::UI
 			card << "{\"type\":\"person\",\"name\":" << Q(Name(a)) << ",\"female\":" << (f ? "true" : "false") << ",\"stage\":" << Q(fm ? FriendLevelName(r.fLevel) : StageName(ShownStage(r), f))
 				 << (fm ? ",\"friend\":true" : std::string()) << ((fm || (r.fBond >= 1.0f && r.stage < kPartner)) ? ",\"bond\":" + std::to_string(std::lround(r.fBond)) : std::string())
 				 << ",\"stageIdx\":" << r.stage << ",\"aff\":" << std::lround(r.aff) << ",\"trust\":" << std::lround(r.trust) << ",\"desire\":" << std::lround(r.desire)
+				 << [&] { std::string x; if (const float ar = OslArousal(a); ar >= 0.0f) x += ",\"arousal\":" + std::to_string(std::lround(ar));
+				          if (const int h = AgHearts(a); h > 0) x += ",\"hearts\":" + std::to_string(h); return x; }()   // (1.2.7)
 				 << ",\"jeal\":" << std::lround(r.jeal) << ",\"fear\":" << std::lround(r.fear) << ",\"attraction\":" << std::lround(Attraction(a)) << ",\"mood\":" << Q(MoodText(a, r))
 				 << ",\"moodKey\":" << Q(MoodKey(r)) << ",\"pers\":" << Q(knowsPers ? PersName(t.pers) : "?") << ",\"likes\":" << Q(r.likesKnown ? CatName(t.likes) : "?")
 				 << ",\"interested\":" << (InterestAllowed(a) ? "true" : "false") << ",\"poly\":" << ((r.stage >= kPartner && knowsPers) ? (AcceptsOthers(a, r) ? "\"accepts others\"" : "\"wants you all to themselves\"") : "\"\"")
@@ -542,7 +554,7 @@ namespace HB::UI
 
 		void Render()
 		{
-			const std::string js = (LangActive() ? "setLang(" + LangPageWords() + ");" : std::string()) + "render(" + Build() + ");";
+			const std::string js = ("setLang(" + (LangActive() ? LangPageWords() : std::string("{}")) + ");") + "render(" + Build() + ");";
 			SKSE::GetTaskInterface()->AddUITask([js] {
 				if (!prisma || !prisma->IsValid(menuView)) return;
 				prisma->Invoke(menuView, js.c_str());
@@ -563,6 +575,7 @@ namespace HB::UI
 		std::chrono::steady_clock::time_point talkOpenedAt{};   // (1.1) when the quick dialogue opened
 		RE::FormID talkReopen = 0;                               // (1.1) Skyrim's dialogue slipped in: open ours again once it is gone
 		bool activateNeedsPress = false;  // after our menu closed: only a fresh press of Activate counts again
+		std::chrono::steady_clock::time_point activateDownAt{};   // (1.2.6) our own clock for the press: Skyrim's HeldDuration can run on from the press before
 
 		// ---- dialogue camera: like Skyrim's own conversation view - you turn to her, the camera moves in close
 		struct DialogCam
@@ -573,7 +586,22 @@ namespace HB::UI
 			RE::NiPoint3 offset{};
 			float fov = 0.0f;
 			bool hudWasShown = true;
+			bool pending = false;   // (1.2.6) the restore waits for a game menu (inventory, map ...) to close
 		} dcam;
+
+		// (1.2.6) a game menu is open (inventory, map, magic, journal ...): no camera changes, no questions in it
+		bool GameMenuOpen()
+		{
+			auto ui = RE::UI::GetSingleton();
+			if (!ui) return false;
+			if (ui->GameIsPaused()) return true;
+			for (auto m : { RE::InventoryMenu::MENU_NAME, RE::MagicMenu::MENU_NAME, RE::MapMenu::MENU_NAME, RE::JournalMenu::MENU_NAME,
+					 RE::TweenMenu::MENU_NAME, RE::StatsMenu::MENU_NAME, RE::ContainerMenu::MENU_NAME, RE::BarterMenu::MENU_NAME,
+					 RE::FavoritesMenu::MENU_NAME, RE::LockpickingMenu::MENU_NAME, RE::BookMenu::MENU_NAME, RE::SleepWaitMenu::MENU_NAME,
+					 RE::GiftMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME, RE::TrainingMenu::MENU_NAME })
+				if (ui->IsMenuOpen(m)) return true;
+			return false;
+		}
 
 		RE::ThirdPersonState* ThirdState(RE::PlayerCamera* cam)
 		{
@@ -585,7 +613,8 @@ namespace HB::UI
 		{
 			auto p = RE::PlayerCharacter::GetSingleton();
 			auto cam = RE::PlayerCamera::GetSingleton();
-			if (!p || !cam || !a || dcam.active || !Cfg("dialogueCam")) return;
+			if (!p || !cam || !a || dcam.active || dcam.pending || !Cfg("dialogueCam")) return;
+			if (GameMenuOpen()) { spdlog::info("dialogue camera skipped: a game menu is open"); return; }
 			if (!cam->IsInThirdPerson() && !cam->IsInFirstPerson()) return;   // free camera, scene camera: leave it alone
 			// like Skyrim's own conversation: through your eyes, her face and shoulders filling the view, you out of the picture
 			dcam.third = cam->IsInThirdPerson();
@@ -615,8 +644,16 @@ namespace HB::UI
 
 		void DialogCamEnd()
 		{
-			if (!dcam.active) return;
+			if (!dcam.active && !dcam.pending) return;
 			dcam.active = false;
+			// (1.2.6) Nexus freeze: our camera went back to third person while the inventory had just opened. Inside a game
+			// menu the camera stays as it is; it goes back the moment the menu closes (GameMenuClosed)
+			if (GameMenuOpen()) {
+				if (!dcam.pending) spdlog::info("dialogue camera: a game menu is open - back when it closes");
+				dcam.pending = true;
+				return;
+			}
+			dcam.pending = false;
 			auto cam = RE::PlayerCamera::GetSingleton();
 			if (!cam) return;
 			cam->GetRuntimeData2().worldFOV = dcam.fov;
@@ -884,7 +921,22 @@ namespace HB::UI
 			});
 		}
 
-		void OnPageLog(const char* m) { spdlog::info("page: {}", m ? m : ""); }
+		// (1.2.7) Magelight loads the HUD page only when it is first shown. A subtitle sent in that same moment was lost, so
+		// the first spoken line after starting the game had no text. Lines wait until the page says it is loaded.
+		bool hudLoaded = false;
+		std::vector<std::string> hudQueue;
+		void HudFlush()   // UI thread
+		{
+			hudLoaded = true;
+			for (auto& js : hudQueue) if (prisma && prisma->IsValid(hudView)) prisma->Invoke(hudView, js.c_str());
+			if (!hudQueue.empty()) spdlog::info("hud loaded: {} held line(s) shown", hudQueue.size());
+			hudQueue.clear();
+		}
+		void OnPageLog(const char* m)
+		{
+			spdlog::info("page: {}", m ? m : "");
+			if (m && std::string_view(m) == "hud loaded") SKSE::GetTaskInterface()->AddUITask([] { HudFlush(); });
+		}
 
 		// Magelight only: our view lost the UI mode without us closing it (a save loaded, its toggle key, another mod)
 		void OnFocusLost(PrismaView v)
@@ -898,6 +950,18 @@ namespace HB::UI
 			if (!prisma || !hudReady || hudShown) return;
 			hudShown = true;
 			prisma->Show(hudView);
+			if (prisma->IsMagelight())   // safety net: should the page never report, the held lines go out after 3 s anyway
+				std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(3)); SKSE::GetTaskInterface()->AddUITask([] { if (!hudLoaded) HudFlush(); }); }).detach();
+		}
+
+		void HudRun(const std::string& js)   // UI thread
+		{
+			EnsureHud();
+			if (!hudLoaded && prisma->IsMagelight()) {
+				if (hudQueue.size() < 12) hudQueue.push_back(js);
+				return;
+			}
+			if (prisma->IsValid(hudView)) prisma->Invoke(hudView, js.c_str());
 		}
 
 		// ---------------------------------------------------------- input
@@ -954,6 +1018,13 @@ namespace HB::UI
 		if (host.ReadyOnCreate() && menuView && promptView && hudView) menuReady = promptReady = hudReady = true;
 	}
 
+	// (1.2.7) Nexus report: the first spoken line after starting the game had sound but no subtitle - the HUD layer was
+	// first shown in the same moment the line was sent. Now it is shown as soon as a save is loaded.
+	void ShowHudEarly()
+	{
+		if (auto t = SKSE::GetTaskInterface()) t->AddUITask([] { EnsureHud(); });
+	}
+
 	std::string DebugPage(const std::string& pg, RE::FormID who)
 	{
 		std::scoped_lock l(Lock());
@@ -973,6 +1044,34 @@ namespace HB::UI
 	bool MenuOpen() { return menuOpen; }
 	bool PromptOpen() { return promptOpen; }
 
+	static std::vector<RE::ControlMap::UEFlag> g_locked;   // what BlockActivate took (only what was free before)
+	static std::vector<RE::ControlMap::UEFlag> g_lockedAtScene;   // (1.2.6) ours were still taken when an OStim scene began
+
+	// (1.2.6) Nexus: after a hug, E did nothing any more - until the quick dialogue was opened and closed again.
+	// The hug was picked in our menu, and OStim's scene began within the 0.6 s before we give Activate back. The game
+	// remembers the controls as they are when the scene begins and puts them back like that when it ends: Activate off
+	// again, though we had long given it back. So: what we still held at the start of a scene comes back after it.
+	void SceneControls(bool started)
+	{
+		if (started) { g_lockedAtScene = g_locked; return; }
+		if (g_lockedAtScene.empty()) return;
+		auto want = std::make_shared<std::vector<RE::ControlMap::UEFlag>>(std::move(g_lockedAtScene));
+		g_lockedAtScene.clear();
+		std::thread([want] {
+			for (int ms : { 1500, 3000 }) {   // the game puts them back a moment after the scene; look twice
+				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+				SKSE::GetTaskInterface()->AddTask([want] {
+					auto cm = RE::ControlMap::GetSingleton();
+					if (!cm || promptOpen || menuOpen || inScene) return;
+					int n = 0;
+					for (auto f : *want)
+						if (!cm->AreControlsEnabled(f) && std::find(g_locked.begin(), g_locked.end(), f) == g_locked.end()) { cm->ToggleControls(f, true, false); ++n; }
+					if (n) spdlog::info("controls back after the scene: {} (activate now {})", n, cm->IsActivateControlsEnabled());
+				});
+			}
+		}).detach();
+	}
+
 	// while our question is open, Activate belongs to it; given back a moment after (the button is still down when it closes)
 	void BlockActivate(bool block)
 	{
@@ -980,7 +1079,7 @@ namespace HB::UI
 		// (1.2.4) only what we locked comes back, and only if it was free before: a quest's or another mod's lock stays.
 		// Fighting and the main four are locked only with a controller (B / X answer there - not Skyrim's menu (B) or
 		// drawing the weapon (X)). Toggling fighting with keyboard and mouse could leave the left hand unable to cast or block.
-		static std::vector<RE::ControlMap::UEFlag> locked;
+		auto& locked = g_locked;
 		const int my = ++gen;
 		if (block) {
 			auto cm = RE::ControlMap::GetSingleton();
@@ -1001,11 +1100,11 @@ namespace HB::UI
 		std::thread([my] {
 			std::this_thread::sleep_for(std::chrono::milliseconds(600));
 			SKSE::GetTaskInterface()->AddTask([my] {
-				if (gen != my || promptOpen || menuOpen || locked.empty()) return;
+				if (gen != my || promptOpen || menuOpen || g_locked.empty()) return;
 				if (auto cm = RE::ControlMap::GetSingleton())
-					for (auto f : locked) cm->ToggleControls(f, true, false);
-				spdlog::info("controls given back: {}", locked.size());
-				locked.clear();
+					for (auto f : g_locked) cm->ToggleControls(f, true, false);
+				spdlog::info("controls given back: {}", g_locked.size());
+				g_locked.clear();
 			});
 		}).detach();
 	}
@@ -1031,7 +1130,7 @@ namespace HB::UI
 		BlockActivate(true);   // the quick dialogue keeps the world running: A picks in our menu, it must not also open Skyrim's dialogue
 		// (1.2) opened by holding Activate: the page ignores E until it is let go (the held key would choose "Chat" at once)
 		const std::string js = std::string("if(window.hbHold)hbHold(") + (activateHoldFired ? "true" : "false") + ");" +
-			(LangActive() ? "setLang(" + LangPageWords() + ");" : std::string()) + "render(" + Build() + ");";
+			("setLang(" + (LangActive() ? LangPageWords() : std::string("{}")) + ");") + "render(" + Build() + ");";
 		SKSE::GetTaskInterface()->AddUITask([js] {
 			if (!prisma->IsValid(menuView)) return;
 			prisma->Show(menuView);
@@ -1122,10 +1221,26 @@ namespace HB::UI
 	}
 
 	void CloseMenu() { SKSE::GetTaskInterface()->AddUITask([] { DoClose(); }); }
+	// (1.2.7) the language was switched in the game: an open menu is drawn again in the new one
+	void LangChanged() { SKSE::GetTaskInterface()->AddUITask([] { if (menuOpen) Render(); }); }
 	void Refresh() { if (menuOpen) Render(); }
+
+	// (1.2.6) a menu closed: a dialogue camera that waited for it goes back now
+	void GameMenuClosed()
+	{
+		SKSE::GetTaskInterface()->AddUITask([] {
+			if (dcam.pending && !GameMenuOpen()) { spdlog::info("dialogue camera back after the menu"); DialogCamEnd(); }
+		});
+	}
 
 	bool Ask(RE::Actor* a, const std::string& act)
 	{
+		// (1.2.6) Nexus freeze: she asked just as the inventory opened. In a game menu nobody asks anything - she tries again later
+		if (GameMenuOpen()) {
+			spdlog::info("ask held back: a game menu is open ({} '{}')", a ? Name(a) : "?", act);
+			AI::SetBusy(false);
+			return true;
+		}
 		if (auto p = RE::PlayerCharacter::GetSingleton(); a && p)
 			spdlog::info("ask {} {} at distance {:.0f}{}", Name(a), act, a->GetPosition().GetDistance(p->GetPosition()),
 				a->AsActorState() && a->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal ? " (seated: she asks from her seat)" : "");
@@ -1184,8 +1299,14 @@ namespace HB::UI
 			SKSE::GetTaskInterface()->AddTask([pid] { if (auto t = RE::TESForm::LookupByID<RE::Actor>(pid)) DialogCamStart(t); });
 		}
 		const std::string js = std::string("if(window.hbHold)hbHold(") + (activateHoldFired ? "true" : "false") + ");render(" + o.str() + ");";
-		SKSE::GetTaskInterface()->AddUITask([js] {
+		const int shownGen = promptGen;
+		SKSE::GetTaskInterface()->AddUITask([js, shownGen] {
 			if (!prisma->IsValid(promptView)) return;
+			// (1.2.7) Nexus: "opened my favourites menu ... a suitor asked for a kiss - Magelight wouldn't let go of my
+			// keyboard". A game menu that opened between the question and this moment (or a question already closed again):
+			// never show or focus our page over it - the question closes, the keys stay Skyrim's.
+			if (!promptOpen || promptGen != shownGen) return;
+			if (GameMenuOpen()) { spdlog::info("question not shown: a game menu opened in the meantime"); OnPromptAnswer("t"); return; }
 			prisma->Show(promptView);
 			prisma->Invoke(promptView, js.c_str());
 			// with a controller the buttons answer her (A / X / B are read directly) - no mouse pointer that swallows
@@ -1201,10 +1322,7 @@ namespace HB::UI
 		if (!Cfg("toasts") && kind != 4 && kind != 6) return;
 		if (!prisma || !hudReady) { SendEvent("HB_Notify", text, 0, nullptr); return; }
 		const std::string js = "toast(" + Q(text) + "," + std::to_string(kind) + ");";
-		SKSE::GetTaskInterface()->AddUITask([js] {
-			EnsureHud();
-			if (prisma->IsValid(hudView)) prisma->Invoke(hudView, js.c_str());
-		});
+		SKSE::GetTaskInterface()->AddUITask([js] { HudRun(js); });
 	}
 
 	// ---------------------------------------------------------------- scene camera
@@ -1390,10 +1508,7 @@ namespace HB::UI
 	{
 		if (!prisma || !hudReady) return;
 		const std::string js = "guide(" + Q(Tr(text)) + ");";
-		SKSE::GetTaskInterface()->AddUITask([js] {
-			EnsureHud();
-			if (prisma->IsValid(hudView)) prisma->Invoke(hudView, js.c_str());
-		});
+		SKSE::GetTaskInterface()->AddUITask([js] { HudRun(js); });
 	}
 
 	void PadInput(const char* act)
@@ -1427,6 +1542,19 @@ namespace HB::UI
 			if (target && IsRomanceable(target) && target->GetPosition().GetDistance(P()->GetPosition()) < 700.0f) OpenPerson(target);
 			else OpenMain();
 		});
+	}
+
+	// the person under the crosshair the quick dialogue may open on (hold E or the quick dialogue key)
+	static RE::Actor* TalkTarget()
+	{
+		RE::Actor* target = nullptr;
+		if (auto pick = RE::CrosshairPickData::GetSingleton())
+			if (auto ref = pick->GetActiveTarget().get()) target = ref->As<RE::Actor>();
+		auto ui = RE::UI::GetSingleton();
+		if (target && !target->IsDead() && IsRomanceable(target) && ui && !ui->GameIsPaused() && !ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) &&
+		    !ui->IsMenuOpen(RE::Console::MENU_NAME) && target->GetPosition().GetDistance(P()->GetPosition()) < 400.0f)
+			return target;
+		return nullptr;
 	}
 
 	void ProcessInput(RE::InputEvent* const* ev)
@@ -1501,18 +1629,33 @@ namespace HB::UI
 			if (auto ue = RE::UserEvents::GetSingleton(); ue && b->QUserEvent() == ue->activate) {
 				bool& holdFired = activateHoldFired;
 				if (b->IsUp()) { holdFired = false; }
-				else if (b->IsDown()) { activateNeedsPress = false; }   // the first frame of a new press
-				else if (!holdFired && !activateNeedsPress && b->IsPressed() && b->HeldDuration() >= 0.55f) {
-					RE::Actor* target = nullptr;
-					if (auto pick = RE::CrosshairPickData::GetSingleton())
-						if (auto ref = pick->GetActiveTarget().get()) target = ref->As<RE::Actor>();
-					auto ui = RE::UI::GetSingleton();
-					if (target && !target->IsDead() && IsRomanceable(target) && ui && !ui->GameIsPaused() && !ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) &&
-					    target->GetPosition().GetDistance(P()->GetPosition()) < 400.0f) {
+				else if (b->IsDown()) { activateNeedsPress = false; activateDownAt = std::chrono::steady_clock::now(); }   // the first frame of a new press
+				else if (Cfg("holdActivate") && !holdFired && !activateNeedsPress && b->IsPressed() && b->HeldDuration() >= 0.55f &&
+				         std::chrono::steady_clock::now() - activateDownAt >= std::chrono::milliseconds(550)) {
+					// (1.2.6) Nexus: "I long-press a target, then a short press opens the Heartbound menu instead of the normal dialogue".
+					// After our menu Skyrim's HeldDuration for E could still count from the long press, so a quick tap read as held.
+					// Now the press must really be 0.55 s long on our own clock, counted from its first frame.
+					if (auto target = TalkTarget()) {
 						holdFired = true;
-						spdlog::info("activate held on {} - Heartbound menu", Name(target));
+						spdlog::info("activate held on {} - Heartbound menu (held {:.2f} s, skyrim says {:.2f} s)", Name(target),
+							std::chrono::duration<double>(std::chrono::steady_clock::now() - activateDownAt).count(), b->HeldDuration());
 						SKSE::GetTaskInterface()->AddUITask([target] { OpenTalk(target); });
 					}
+				}
+			}
+			// (1.2.6) the quick dialogue on a key of its own (MCM): one press on someone, E stays Skyrim's
+			if (const int tc = Cfg("talkCode"); tc > 0 && b->IsDown()) {
+				const int code = dev == RE::INPUT_DEVICE::kKeyboard ? static_cast<int>(b->GetIDCode())
+				               : dev == RE::INPUT_DEVICE::kMouse   ? 256 + static_cast<int>(b->GetIDCode())
+				               : dev == RE::INPUT_DEVICE::kGamepad && tc >= 266 && static_cast<int>(b->GetIDCode()) == GamepadMaskOf(tc) ? tc
+				                                                    : -1;
+				if (code == tc) {
+					if (auto target = TalkTarget()) {
+						spdlog::info("quick dialogue key on {} - Heartbound menu", Name(target));
+						SKSE::GetTaskInterface()->AddUITask([target] { OpenTalk(target); });
+						continue;
+					}
+					// nobody in front of you: the same key may still be Heartbound's menu key below
 				}
 			}
 			// the free key from the MCM (keyboard, mouse or a controller button pressed once), else the list choice

@@ -12,6 +12,7 @@ Quest meetQ
 ReferenceAlias giftAlias
 int ourThread = -1
 string ourKind = ""
+string tenderScene = ""   ; (1.2.7) a hug/kiss stays this scene - OStim's scene menu may not lead on
 int watchThread = -1
 
 Event OnUpdate()
@@ -111,8 +112,11 @@ Function Init()
 	RegisterForModEvent("HB_Notify", "OnHBNotify")
 	RegisterForModEvent("HB_Test", "OnHBTest")
 	RegisterForModEvent("HB_Walk", "OnHBWalk")
+	RegisterForModEvent("HB_Milestone", "OnHBMilestone")   ; (1.2.7) OStim Afterglow: Heartbound milestones count there
+	RegisterForModEvent("Realmforge_Deed", "OnRealmDeed")   ; (1.2.7) Realmforge (our own mod): deeds of the ruler
 	RegisterForModEvent("ostim_thread_start", "OnOStimStart")
 	RegisterForModEvent("ostim_thread_end", "OnOStimEnd")
+	RegisterForModEvent("ostim_thread_scenechanged", "OnOStimSceneChanged")   ; (1.2.7)
 	RegisterForModEvent("HB_VirginLate", "OnVirginLate")   ; (1.2.4) OVirginity: late first-time check
 	; (1.2.5) Fertility Mode Reloaded: Heartbound only listens - a child with someone you love
 	RegisterForModEvent("FMR_Conception", "OnFMRConception")
@@ -122,6 +126,10 @@ Function Init()
 	RegisterForModEvent("FMR_BabyMiscarriage", "OnFMRMiscarriage")
 	RegisterForModEvent("FMR_BabyDeath", "OnFMRBabyDeath")
 	RegisterForSleep()
+	; (1.2.7) SkyrimNet: its decorators are registered again on every load
+	if Game.GetModByName("SkyrimNet.esp") != 255 && HB_Core.GetSetting("skyrimnet") != 0
+		HB_SkyrimNet.Register()
+	endif
 	; a save made during one of our scenes kept OStim's settings changed (1.0 also forced the player's role): put the
 	; player's own OStim settings back the moment the game loads - this also repairs saves already affected
 	if ostimQuiet && !OActor.IsInOStim(player)
@@ -845,6 +853,9 @@ Function SuspendHold(Actor npc)
 	if holdNpc != npc
 		return
 	endif
+	if OActor.IsInOStim(npc)
+		npc.SetDontMove(true)   ; (1.2.6) first: OStim's hold stays, whatever the alias change below makes her AI think
+	endif
 	Quest comeQ = Game.GetFormFromFile(0x81A, "Herzensband.esp") as Quest
 	if comeQ
 		ReferenceAlias comer = comeQ.GetAliasById(0) as ReferenceAlias
@@ -852,8 +863,23 @@ Function SuspendHold(Actor npc)
 			comer.Clear()
 		endif
 	endif
-	Lock(npc, false)
-	TakeOver(npc, false)   ; OStim alone now - and no vanilla scene idles (applause) break into the animation
+	; (1.2.6) OStim holds her in the scene with "don't move" and a long glide to her place beside you. The usual release
+	; (SetDontMove(false), EvaluatePackage) undid that hold, and her own AI pulled her out of the embrace - she stood next
+	; to you hugging thin air (Nexus: "Position error when hugging animation is called"). So only Heartbound's own things
+	; come off here; "don't move" and her AI stay as OStim set them, OStim gives them back after the scene.
+	Package still = Game.GetFormFromFile(0x961, "Herzensband.esp") as Package
+	Package come = Game.GetFormFromFile(0x81B, "Herzensband.esp") as Package
+	if still
+		ActorUtil.RemovePackageOverride(npc, still)
+	endif
+	if come
+		ActorUtil.RemovePackageOverride(npc, come)
+	endif
+	HB_Core.DialogueLock(npc, false)
+	Scene sc = npc.GetCurrentScene()
+	if sc
+		sc.Stop()   ; no vanilla scene idles (applause) break into the animation
+	endif
 EndFunction
 
 ; the conversation lock: no package that moves her - she stays where she stands, turned to you
@@ -1259,6 +1285,21 @@ bool Function SceneBegan(Actor npc)
 EndFunction
 
 Function StartScene(Actor npc, string kind, ObjectReference furn)
+	; (1.2.6) never start a scene inside a menu (inventory, map ...): OStim building a scene under a paused menu froze the game
+	int menuWait = 0
+	while Utility.IsInMenuMode() && menuWait < 240
+		Utility.WaitMenuMode(0.5)
+		menuWait += 1
+	endwhile
+	if menuWait > 0
+		HB_Core.TestReport("scene " + kind + " waited " + (menuWait / 2) + " s for a menu to close")
+	endif
+	if Utility.IsInMenuMode()
+		HB_Core.SetBusy(false)
+		ReleaseHold(npc, "watchdog")
+		Lock(npc, false)
+		return
+	endif
 	if OActor.IsInOStim(player) || OActor.IsInOStim(npc)
 		HB_Core.SetBusy(false)
 		return
@@ -1287,7 +1328,7 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 	if kind == "kiss" || kind == "hug" || kind == "embrace" || kind == "hands" || kind == "carry"
 		string s = MyScene(kind)   ; the player's own choice first (Settings > Choose scenes)
 		if s == "" && kind != "hug" && (kind != "kiss" || Utility.RandomInt(0, 1) == 0)
-			s = PickNamed(kind, player.GetActorBase().GetSex() == 1 && npc.GetActorBase().GetSex() == 1)
+			s = PickNamed(kind, player.GetActorBase().GetSex() == 1 && npc.GetActorBase().GetSex() == 1 && !OActor.HasSchlong(player) && !OActor.HasSchlong(npc))   ; (1.2.7) futa: not a scene for two women
 		endif
 		if s == ""
 			string base = kind
@@ -1304,11 +1345,13 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 			return
 		endif
 		HB_Core.TestReport("tender " + kind + " -> " + s)
+		tenderScene = s
 		b = OThreadBuilder.Create(acts)
 		OThreadBuilder.SetStartingAnimation(b, s)
 		OThreadBuilder.NoUndressing(b)
 		OThreadBuilder.NoFurniture(b)
 		OThreadBuilder.NoAutoMode(b)   ; tender stays tender: no drifting into other scenes
+		OThreadBuilder.NoPlayerControl(b)   ; (1.2.7) Nexus: OStim's navigation led from a hug or kiss on into sex scenes
 		OThreadBuilder.SetDuration(b, Utility.RandomFloat(14.0, 20.0))
 	elseif kind == "dance"
 		; Heartbound Animations: the romantic ballroom dances (tag "heartbound", stand-alone scenes)
@@ -1330,6 +1373,7 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		OThreadBuilder.NoUndressing(b)
 		OThreadBuilder.NoFurniture(b)
 		OThreadBuilder.NoAutoMode(b)
+		OThreadBuilder.NoPlayerControl(b)   ; (1.2.7) a dance stays a dance
 		OThreadBuilder.SetDuration(b, Utility.RandomFloat(35.0, 50.0))
 	elseif kind == "cuddle"
 		string ftype = "bed"
@@ -1403,6 +1447,20 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		endif
 		; who leads (1.1): their page, the setting for two women, a Commanding nature - otherwise OStim decides
 		int leads = HB_Core.GetStat(npc, "leads") as int
+		; (1.2.7) futa (Nexus wish): of two women exactly one has a schlong - she takes the male part, or OStim only ever
+		; found scenes for two women
+		if player.GetActorBase().GetSex() == 1 && npc.GetActorBase().GetSex() == 1
+			bool pS = OActor.HasSchlong(player)
+			bool nS = OActor.HasSchlong(npc)
+			if pS != nS
+				if nS
+					leads = 1
+				else
+					leads = 0
+				endif
+				HB_Core.TestReport("scene futa: " + leads + " leads (schlong)")
+			endif
+		endif
 		if leads >= 0
 			Actor[] dom = new Actor[1]
 			if leads == 1
@@ -1458,6 +1516,7 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 	endif
 	if ourThread < 0
 		ourKind = ""
+		tenderScene = ""
 		RestoreOStim()
 		HB_Core.Note(npc, "no_scene")
 		HB_Core.SetBusy(false)
@@ -1710,6 +1769,20 @@ Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
 	endif
 EndEvent
 
+; (1.2.7) Nexus: from a hug or kiss OStim's scene menu led on into sex scenes (OStim 7.5 ignores NoPlayerControl
+; for the keys). A tender scene stays what it is: any other scene than the chosen one goes straight back to it.
+Event OnOStimSceneChanged(string asEvent, string asScene, float afThread, Form akSender)
+	if tenderScene == "" || (afThread as int) != ourThread || ourThread < 0
+		return
+	endif
+	string now = OThread.GetScene(ourThread)
+	if now == "" || now == tenderScene || OMetadata.IsTransition(now)
+		return
+	endif
+	HB_Core.TestReport("tender scene left for " + now + " - back to " + tenderScene)
+	OThread.WarpTo(ourThread, tenderScene)   ; straight back, no walk through other scenes
+EndEvent
+
 Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
 	if HB_Core.IsOff()   ; (1.1) prepared for removal
 		return
@@ -1743,6 +1816,7 @@ Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
 	endif
 	ourThread = -1
 	ourKind = ""
+	tenderScene = ""
 	if partner
 		if kind == "sex"
 			HB_Core.SceneEnded(partner, "sex")
@@ -1752,6 +1826,10 @@ Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
 			endif
 		elseif kind == "cuddle"
 			HB_Core.SceneEnded(partner, "cuddle")
+		endif
+		; (1.2.7) Post-Scene Aftercare: its bath comes first - {he} stays and bathes along
+		if AftercareBath(partner)
+			furn = None
 		endif
 		; in bed afterwards: fall asleep together?
 		if furn && (kind == "sex" || kind == "cuddle") && IsBed(furn)
@@ -1771,12 +1849,98 @@ Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
 				endif
 			endif
 		endif
+		WaitPlayerFree()   ; (1.2.7) Aftercare may still have the player lying in bed or getting dressed
 		Linger(partner, kind)
 	endif
 	if !OActor.IsInOStim(player)   ; a new scene may have begun while she lingered
 		HB_Core.SetBusy(false)
 	endif
 EndEvent
+
+; (1.2.7) Post-Scene Aftercare (TMS_ImmersiveAftermath.esp): after a scene in water it lets the player bathe (spell 0x801
+; on the player while it runs). The partner stays, bathes along with the Bathing in Skyrim animations when they are
+; there, and the time together counts (HB_Core.SceneEnded "bath", and in OStim Afterglow through HB_Milestone).
+bool Function AftercareBath(Actor npc)
+	if !npc || Game.GetModByName("TMS_ImmersiveAftermath.esp") == 255 || HB_Core.GetSetting("aftercare") == 0
+		return false
+	endif
+	Spell bath = Game.GetFormFromFile(0x801, "TMS_ImmersiveAftermath.esp") as Spell
+	float t = 0.0
+	while bath && t < 4.0 && !player.HasSpell(bath)
+		Utility.Wait(0.5)
+		t += 0.5
+	endwhile
+	if !bath || !player.HasSpell(bath)
+		return false
+	endif
+	Lock(npc, true)
+	npc.SetLookAt(player)
+	string anim = ""
+	if npc.GetDistance(player) < 450.0
+		if npc.GetActorBase().GetSex() == 1 && Game.GetModByName("Bathing in Skyrim.esp") != 255
+			anim = "mzinBatheA5_T4"   ; Malignis, the long one (64 s) - stopped when the player is done
+		elseif Game.GetModByName("Bathing in Skyrim.esp") != 255
+			anim = "mzinBatheA4_S0"
+		endif
+	endif
+	HB_Core.TestReport("aftercare bath: " + npc.GetDisplayName() + " stays, anim '" + anim + "'")
+	if anim != ""
+		Debug.SendAnimationEvent(npc, anim)
+	endif
+	t = 0.0
+	while player.HasSpell(bath) && t < 90.0 && !npc.IsInCombat() && !player.IsInCombat()
+		Utility.Wait(1.0)
+		t += 1.0
+	endwhile
+	if anim != ""
+		Debug.SendAnimationEvent(npc, "IdleForceDefaultState")
+	endif
+	HB_Core.TestReport("aftercare bath over after " + t + " s")
+	if t >= 8.0
+		HB_Core.SceneEnded(npc, "bath")
+	endif
+	return true
+EndFunction
+
+Function WaitPlayerFree()
+	float t = 0.0
+	while !Game.IsMovementControlsEnabled() && t < 30.0
+		Utility.Wait(1.0)
+		t += 1.0
+	endwhile
+EndFunction
+
+; (1.2.7) Heartbound milestones -> OStim Afterglow (HB_Afterglow.psc)
+Event OnHBMilestone(string asEvent, string asKind, float afNum, Form akSender)
+	Actor npc = akSender as Actor
+	if npc && !HB_Core.IsOff() && HB_Core.GetSetting("afterglow") != 0 && Game.GetModByName("OStimAfterglow.esp") != 255
+		HB_Afterglow.Milestone(npc, asKind)
+	endif
+	if npc && !HB_Core.IsOff() && HB_Core.GetSetting("skyrimnet") != 0 && Game.GetModByName("SkyrimNet.esp") != 255
+		HB_SkyrimNet.Milestone(npc, asKind)
+	endif
+EndEvent
+
+; (1.2.7) Realmforge: a deed of the ruler (realm_founded, city_conquered, siege_lost ...) - partners care
+Event OnRealmDeed(string asEvent, string asDeed, float afRealm, Form akSender)
+	if !HB_Core.IsOff() && Game.IsPluginInstalled("Realmforge.esp")
+		HB_Core.RealmDeed(asDeed)
+	endif
+EndEvent
+
+; (1.2.7) SkyrimNet actions (SKSE/Plugins/SkyrimNet/external/ivarslegacy.heartbound/actions/*.yaml): its AI decided that
+; {he} wants this - it runs as {his} own Heartbound initiative, so {he} asks and you decide
+Function SN_Kiss(Actor akSpeaker)
+	HB_Core.SkyrimNetDo(akSpeaker, "kiss")
+EndFunction
+
+Function SN_Hug(Actor akSpeaker)
+	HB_Core.SkyrimNetDo(akSpeaker, "hug")
+EndFunction
+
+Function SN_Date(Actor akSpeaker)
+	HB_Core.SkyrimNetDo(akSpeaker, "date_invite")
+EndFunction
 
 ; afterwards she stays a moment with you, says something, says goodbye - only then her day goes on
 Function Linger(Actor npc, string kind)

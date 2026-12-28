@@ -4,7 +4,7 @@ set_xmakever('3.0.1')
 includes(os.getenv('COMMONLIB_PATH'))
 
 set_project('HerzensbandCore')
-set_version('1.2.5')
+set_version('1.2.7')
 set_languages('c++23')
 set_toolset('msvc', 'ninja')
 add_rules('mode.release')
@@ -18,7 +18,7 @@ target('HerzensbandCore')
         description = 'Heartbound: relationships for OStim Standalone.'
     })
     local root = os.getenv('HB_ROOT')
-    for _, f in ipairs({'Main', 'Model', 'UI', 'AI', 'Test', 'Special', 'Bond', 'Scenes', 'Presence', 'Life', 'Legende', 'Friend', 'Lang', 'Overlay', 'Awww'}) do
+    for _, f in ipairs({'Main', 'Model', 'UI', 'AI', 'Test', 'Special', 'Bond', 'Scenes', 'Presence', 'Life', 'Legende', 'Friend', 'Lang', 'Overlay', 'Awww', 'Compat'}) do
         add_files(root .. '/native/src/' .. f .. '.cpp')
     end
     add_includedirs(root .. '/native/src')

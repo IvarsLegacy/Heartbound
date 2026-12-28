@@ -113,6 +113,7 @@
       h += bar(t("Affection"), c.aff, "linear-gradient(90deg,#c2406c,#ff8fb3)");
       h += bar(t("Trust"), c.trust, "linear-gradient(90deg,#6a7fc0,#a8c0ff)");
       h += bar(t("Desire"), c.desire, "linear-gradient(90deg,#b0405a,#ff6f7f)");
+      if (c.arousal !== undefined) h += bar(t("Arousal (OSL)"), c.arousal, "linear-gradient(90deg,#8a3a7a,#e07ad0)");
       if (c.jeal > 0) h += bar(t("Jealousy"), c.jeal, "linear-gradient(90deg,#5d7a2e,#b5d65a)");
       if (c.fear > 0) h += bar(t("Fear of you"), c.fear, "linear-gradient(90deg,#3d5a80,#a9cdf0)");
       if (c.bond !== undefined) h += bar(t("Friendship"), c.bond, "linear-gradient(90deg,#8ec7f2,#cfeaff)");
@@ -120,6 +121,7 @@
       h += '<div class="facts">';
       h += esc(t('Nature:')) + ' <b>' + esc(c.pers) + '</b><br>' + esc(t('Likes:')) + ' <b>' + esc(c.likes) + '</b><br>';
       h += esc(t('Attraction to you:')) + ' <b>' + c.attraction + '</b>' + (c.interested ? "" : ' <span class="neg">' + esc(t('(not interested)')) + '</span>');
+      if (c.hearts) h += '<br>' + esc(t('Afterglow hearts:')) + ' <b>' + '\u2665'.repeat(c.hearts) + '</b>';
       if (c.poly) h += '<br>' + esc(t('Other partners:')) + ' <b>' + esc(c.poly) + '</b>';
       if (c.days !== undefined) h += '<br>' + esc(t('Together for:')) + ' <b>' + c.days + ' ' + esc(t(c.days === 1 ? 'day' : 'days')) + '</b>';
       if (c.wish) h += '<br>' + esc(t('Wishes for:')) + ' <b>' + esc(c.wish) + '</b>';

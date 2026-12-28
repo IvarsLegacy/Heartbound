@@ -17,13 +17,30 @@
 #include <unordered_set>
 #include <algorithm>
 #include <vector>
+#include <memory>
+#include <mutex>
+#include "PolyglotAPI.h"
 
 namespace HB
 {
 	namespace
 	{
-		std::unordered_map<std::string, std::string> g_tr;
+		using Table = std::unordered_map<std::string, std::string>;
+		Table g_tr;   // built here by LangLoad (main thread only); the readers use the published copy below
 		std::string g_lang = "ENGLISH";
+		// (1.2.7) the language can change while the game runs (In-Game Translation Framework): readers on every thread
+		// take the published table, a reload builds a new one and swaps it in
+		std::shared_ptr<const Table> g_pub = std::make_shared<const Table>();
+		std::mutex g_pubLock;
+		std::shared_ptr<const Table> Pub() { std::scoped_lock l(g_pubLock); return g_pub; }
+		// (1.2.7) the framework's table for Heartbound (its own files in Polyglot\Heartbound). Heartbound's own
+		// translation (Herzensband\Translations, language.txt, older files) always wins over it, text by text - also when
+		// the framework says ENGLISH. No framework, or switched OFF: this stays empty and everything is as before.
+		Table g_fw;
+		std::string g_fwLang;   // language the framework has in effect for Heartbound ("" = no framework)
+		std::string g_ownLang = "ENGLISH";
+		Polyglot::IV1* g_tf = nullptr;
+		constexpr const char* kTfMod = "Heartbound";
 
 		// the few words the pages themselves draw (menu.html): they get their translation sent once
 		constexpr const char* kPageWords[] = { "Affection", "Trust", "Desire", "Jealousy", "Fear of you", "Friendship", "Contentment",
@@ -141,7 +158,10 @@ namespace HB
 				look(n->GetFullName());
 				if (++npcs >= 400) break;
 			}
-			const char* guess = (kana >= 3) ? "JAPANESE" : (han >= 5) ? "CHINESE" : nullptr;
+			// (1.2.7) a share, not a count: an English game with a few mods named in Chinese (40 of 1150 names seen on
+			// 27.12.) is no Chinese game. A translated game has most of its names in CJK characters.
+			const bool cjk = seen > 0 && (han + kana) * 10 >= seen * 3;   // at least 30 %
+			const char* guess = !cjk ? nullptr : (kana * 10 >= seen) ? "JAPANESE" : "CHINESE";
 			spdlog::info("language check: {} names, {} with Han characters, {} with kana -> {}", seen, han, kana, guess ? guess : "not CJK");
 			return guess;
 		}
@@ -152,13 +172,12 @@ namespace HB
 		}
 
 		// { "English text": "translated text", ... }
-		void ReadJson(const std::string& lang, const std::filesystem::path& path)
+		void ParseJson(const std::string& lang, const std::string& s, const std::string& from, Table& into)
 		{
-			const std::string s = ReadFile(path);
 			if (s.empty()) return;
 			size_t i = 0, bad = 0;
 			SkipWs(s, i);
-			if (i >= s.size() || s[i] != '{') { spdlog::warn("language {}: {} is not a JSON object - ignored", lang, path.string()); return; }
+			if (i >= s.size() || s[i] != '{') { spdlog::warn("language {}: {} is not a JSON object - ignored", lang, from); return; }
 			++i;
 			std::string k, v;
 			while (i < s.size()) {
@@ -171,15 +190,16 @@ namespace HB
 				++i;
 				SkipWs(s, i);
 				if (!ReadStr(s, i, v)) { ++bad; break; }
-				if (!v.empty() && v != k && !k.starts_with("_")) g_tr[k] = v;   // "_comment" style keys are notes for translators
+				if (!v.empty() && v != k && !k.starts_with("_")) into[k] = v;   // "_comment" style keys are notes for translators
 			}
-			if (bad) spdlog::warn("language {}: {} stops being readable at character {} - entries up to there are used", lang, path.string(), i);
+			if (bad) spdlog::warn("language {}: {} stops being readable at character {} - entries up to there are used", lang, from, i);
 		}
+		void ReadJson(const std::string& lang, const std::filesystem::path& path) { ParseJson(lang, ReadFile(path), path.string(), g_tr); }
 
 		// (1.2.5) the same as a plain list, like Skyrim's MCM translation files: one line per text,
 		// English text <TAB> translated text. UTF-8 or UTF-16 (as Skyrim's own Interface\Translations files are).
 		// \n stands for a line break. Empty lines and lines starting with # are skipped. Its entries win over the .json.
-		void ReadTxt(const std::string& lang, const std::filesystem::path& path)
+		void ReadTxt(const std::string& lang, const std::filesystem::path& path, Table& into = g_tr)
 		{
 			std::string raw;
 			{
@@ -215,20 +235,34 @@ namespace HB
 				const size_t tab = line.find('\t');
 				if (tab == std::string::npos) { ++noTab; continue; }
 				const std::string k = unesc(line.substr(0, tab)), v = unesc(line.substr(tab + 1));
-				if (!v.empty() && v != k) { g_tr[k] = v; ++n; }
+				if (!v.empty() && v != k && !k.starts_with("_")) { into[k] = v; ++n; }   // "_name", "_by": notes for the switch
 			}
 			spdlog::info("language {}: {} lines read from {}{}", lang, n, path.filename().string(), noTab ? " (" + std::to_string(noTab) + " lines without a tab skipped)" : std::string());
 		}
 
-		bool g_explicit = false;   // language.txt or a file for the INI language: nothing to guess
+		bool g_explicit = false;
+		bool g_loaded = false;     // LangLoad has run once (Polyglot's first answer comes before it)   // language.txt or a file for the INI language: nothing to guess
+	}
+
+	// the readers' table: the framework's texts, Heartbound's own on top (own / external translation wins)
+	static void Publish()
+	{
+		auto t = std::make_shared<Table>(g_fw);
+		for (const auto& [k, v] : g_tr) (*t)[k] = v;
+		const std::string lang = !g_tr.empty() ? g_ownLang : !g_fw.empty() ? g_fwLang : g_ownLang;
+		std::scoped_lock l(g_pubLock);
+		g_pub = std::move(t);
+		g_lang = lang;
 	}
 
 	void LangLoad()
 	{
+		g_loaded = true;
 		g_tr.clear();
 		const std::filesystem::path dir = "Data\\SKSE\\Plugins\\Herzensband\\Translations";
 		std::string lang = Upper(ReadFile(dir / "language.txt"));
 		g_explicit = !lang.empty();
+		const bool fromTxt = g_explicit;
 		if (lang.empty()) {
 			if (auto ini = RE::INISettingCollection::GetSingleton())
 				if (auto s = ini->GetSetting("sLanguage:General"); s && s->GetString()) lang = Upper(s->GetString());
@@ -242,11 +276,39 @@ namespace HB
 				lang = guess;
 			}
 		}
-		g_lang = lang;
-		ReadJson(lang, dir / (lang + ".json"));
-		ReadTxt(lang, dir / (lang + ".txt"));
-		if (g_tr.empty()) { spdlog::info("language {}: no translation file, Heartbound stays English", lang); return; }
-		spdlog::info("language {}: {} translated texts", lang, g_tr.size());
+		// (1.2.7) the shipped translations (Chinese) lie in both places: the old one for older setups and the CJK guess,
+		// Polyglot's folder for its menu. Has the player picked a language for Heartbound in Polyglot, the old copy steps
+		// back - it is the same file, not a translation of the player's own (a changed file still wins, as always).
+		const std::filesystem::path pgDir = "Data\\SKSE\\Plugins\\Polyglot\\Heartbound";
+		auto same = [&](const char* ext) { const auto a = ReadFile(dir / (lang + ext)); return a.empty() || a == ReadFile(pgDir / (lang + ext)); };
+		const char* pick = g_tf ? g_tf->GetSetting(kTfMod) : nullptr;
+		const char* now = g_tf ? g_tf->GetLanguage(kTfMod) : nullptr;
+		const bool polyglotDecides = g_tf && !fromTxt && HasFile(dir, lang) && same(".json") && same(".txt") && pick && now &&
+		                             _stricmp(pick, "AUTO") != 0 && _stricmp(now, "OFF") != 0;
+		if (polyglotDecides)
+			spdlog::info("language {}: the bundled copy steps back - Polyglot is set to {} for Heartbound", lang, pick);
+		else {
+			ReadJson(lang, dir / (lang + ".json"));
+			ReadTxt(lang, dir / (lang + ".txt"));
+		}
+		// (1.2.7) Heartbound's own translations (German) ship in Polyglot's folder, so Polyglot can switch them. Without
+		// Polyglot Heartbound reads that file itself for the game's language - a German game is German either way.
+		if (g_tr.empty() && !g_tf) {
+			const std::filesystem::path pg = "Data\\SKSE\\Plugins\\Polyglot\\Heartbound";
+			ReadJson(lang, pg / (lang + ".json"));
+			ReadTxt(lang, pg / (lang + ".txt"));
+			if (!g_tr.empty()) spdlog::info("language {}: Heartbound's bundled translation (no Polyglot installed)", lang);
+		}
+		g_ownLang = lang;
+		Publish();
+		if (g_tf) g_tf->SetExternalNote(kTfMod, g_tr.empty() ? "" : ("Herzensband\\Translations (" + lang + ") has priority").c_str());
+		if (g_tr.empty()) {
+			if (!g_fw.empty()) spdlog::info("language {}: no translation file of Heartbound's own - the framework's {} is used", lang, g_fwLang);
+			else spdlog::info("language {}: no translation file, Heartbound stays English", lang);
+			return;
+		}
+		if (!g_fw.empty()) spdlog::info("language {}: {} translated texts, they win over the framework's {}", lang, g_tr.size(), g_fwLang);
+		else spdlog::info("language {}: {} translated texts", lang, g_tr.size());
 	}
 
 	// (1.2.5) once a save has loaded every translation patch has run (some put their texts in after data load):
@@ -261,13 +323,50 @@ namespace HB
 		LangLoad();
 	}
 
-	bool LangActive() { return !g_tr.empty(); }
-	const std::string& LangName() { return g_lang; }
+	// (1.2.7) In-Game Translation Framework: the language it has in effect for Heartbound (main thread, once right
+	// after Register and on every change, also OFF). Its table goes under Heartbound's own translation.
+	void LangFramework(const char* language)
+	{
+		g_fwLang = Upper(language ? language : "");   // compare without case ("off" can come back as written elsewhere)
+		g_fw.clear();
+		if (g_loaded) LangLoad();   // whether the bundled copy steps back depends on the choice in Polyglot
+		if (g_tf && g_fwLang != "OFF" && g_fwLang != "ENGLISH")
+			ParseJson(g_fwLang, g_tf->GetTableJson(kTfMod) ? g_tf->GetTableJson(kTfMod) : "", "the framework's table", g_fw);
+		// Polyglot drops texts whose {he}/{him} became {er|sie}/{ihn|sie} (German needs the case, one word per pronoun
+		// cannot do it). Heartbound's own bundled file has them - fill in what Polyglot left out, never replace its texts.
+		size_t filled = 0;
+		if (!g_fw.empty()) {
+			Table own;
+			const std::filesystem::path pg = "Data\\SKSE\\Plugins\\Polyglot\\Heartbound";
+			ParseJson(g_fwLang, ReadFile(pg / (g_fwLang + ".json")), "Heartbound's bundled file", own);
+			ReadTxt(g_fwLang, pg / (g_fwLang + ".txt"), own);
+			for (auto& [k, v] : own) filled += g_fw.try_emplace(k, v).second ? 1 : 0;
+		}
+		Publish();
+		if (filled) spdlog::info("language: {} texts with gender forms filled in from Heartbound's bundled {}.json", filled, g_fwLang);
+		spdlog::info("language: Polyglot says {} for Heartbound ({} texts{}) - {} texts in effect", g_fwLang, g_fw.size(),
+			g_tr.empty() ? "" : ", Heartbound's own " + g_ownLang + " translation wins", Pub()->size());
+	}
+
+	void LangConnectFramework(Polyglot::LanguageCallback cb)
+	{
+		g_tf = Polyglot::Get();
+		if (!g_tf) { spdlog::info("language: no Polyglot (translation framework) - Heartbound's own language choice"); return; }
+		// the MCM page (SkyUI $ texts from Interface\Translations) only changes after a restart; pages, HUD and lines live
+		const bool ok = g_tf->Register(kTfMod, "Heartbound", "MCM page", cb, nullptr);
+		spdlog::info("language: Polyglot (translation framework) {}", ok ? "connected" : "refused the registration");
+		if (!ok) g_tf = nullptr;
+	}
+
+	bool LangActive() { return !Pub()->empty(); }
+	std::string LangName() { std::scoped_lock l(g_pubLock); return g_lang; }
 
 	std::string Tr(const std::string& s)
 	{
-		if (g_tr.empty() || s.empty()) return s;
-		if (auto it = g_tr.find(s); it != g_tr.end()) return it->second;
+		if (s.empty()) return s;
+		const auto tr = Pub();
+		if (tr->empty()) return s;
+		if (auto it = tr->find(s); it != tr->end()) return it->second;
 		return s;
 	}
 
@@ -298,7 +397,8 @@ namespace HB
 
 	std::string TrJson(const std::string& json)
 	{
-		if (g_tr.empty()) return json;
+		const auto tr = Pub();
+		if (tr->empty()) return json;
 		// the values that are ids, names or keys stay as they are
 		static const std::unordered_set<std::string> skip = { "type", "page", "id", "kind", "key", "moodKey", "name", "k", "unit" };
 		std::string out;
@@ -317,8 +417,8 @@ namespace HB
 				continue;
 			}
 			if (skip.contains(lastKey)) { out.append(json, start, i - start); continue; }
-			auto it = g_tr.find(str);
-			if (it == g_tr.end()) { out.append(json, start, i - start); continue; }
+			auto it = tr->find(str);
+			if (it == tr->end()) { out.append(json, start, i - start); continue; }
 			out += '"';
 			out += JsEsc(it->second);
 			out += '"';
@@ -330,9 +430,10 @@ namespace HB
 	{
 		std::string o = "{";
 		bool first = true;
+		const auto tr = Pub();
 		for (auto w : kPageWords) {
-			auto it = g_tr.find(w);
-			if (it == g_tr.end()) continue;
+			auto it = tr->find(w);
+			if (it == tr->end()) continue;
 			o += (first ? "\"" : ",\"") + JsEsc(w) + "\":\"" + JsEsc(it->second) + "\"";
 			first = false;
 		}
@@ -344,7 +445,7 @@ namespace HB
 	{
 		static const std::unordered_set<std::string> skip = { "type", "page", "id", "kind", "key", "moodKey", "name", "k", "unit" };
 		std::unordered_set<std::string> done;
-		for (auto& [k, v] : g_tr) done.insert(v);
+		for (auto& [k, v] : *Pub()) done.insert(v);
 		std::vector<std::string> out;
 		std::string lastKey, str;
 		size_t i = 0;

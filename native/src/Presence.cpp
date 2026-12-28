@@ -305,16 +305,47 @@ namespace HB
 		if (auto w = p->GetEquippedObject(false); w && Kw(w, "WeapMaterialDaedric")) add("Daedric blade", 6);
 		// face and body
 		if (Bloody(p)) add("Covered in blood", 10);
+		// (1.2.6) Nexus: "war paint and scars switched off in RaceMenu (also after loading a preset) still count".
+		// Only what really shows on your face counts now: a paint layer with real opacity and a texture, a scar that is in your face.
 		float paint = 0;
 		const char* paintName = nullptr;
+		std::string diag;
 		for (auto t : p->GetPlayerRuntimeData().tintMasks) {
-			if (!t || t->alpha < 0.2f || t->type != RE::TintMask::Type::kWarPaint || !t->texture) continue;
-			const std::string tex = Lower(t->texture->textureName.c_str());
+			if (!t || t->type != RE::TintMask::Type::kWarPaint) continue;
+			const std::string tex = t->texture ? Lower(t->texture->textureName.c_str()) : "";
+			diag += std::format("paint '{}' alpha {:.2f} color-alpha {}; ", tex, t->alpha, t->color.alpha);
+			const float opacity = t->alpha;   // color-alpha only logged: whether Skyrim fills it is unknown yet
+			if (opacity < 0.2f || tex.empty() || tex.find("blank") != std::string::npos || tex.find("none") != std::string::npos) continue;
 			if (tex.find("skull") != std::string::npos) { paint = 10; paintName = "Skull paint"; }
 			else if (paint < 5) { paint = 5; paintName = "War paint"; }
 		}
+		auto scar = p->GetActorBase() ? p->GetActorBase()->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kScar) : nullptr;
+		bool scarShows = scar != nullptr;
+		if (scar && p->Get3D(false)) {   // the face is there: the scar must be in it (a preset can leave the record behind without the mesh)
+			auto obj = p->GetHeadPartObject(RE::BGSHeadPart::HeadPartType::kScar);
+			scarShows = obj && !obj->GetAppCulled();
+		}
+		// face paint and makeup mods put their paints into the scar slot too (tested 27.12.: "00DZ_FemalePaint006" read as Scars).
+		// What sits there counts by what it is: a scar, war paint - or makeup, which frightens nobody.
+		const char* slot = "-";
+		if (scar && scarShows) {
+			// the name says most (the paint mods keep their meshes in the scars folder, so the path alone would say "scar")
+			const std::string name = Lower(scar->GetFormEditorID() ? scar->GetFormEditorID() : "");
+			const std::string mdl = Lower(scar->GetModel() ? scar->GetModel() : "");
+			const auto painted = [](const std::string& s) { return AnyOf(s, { "paint", "makeup", "make-up", "tattoo", "blush", "lipstick", "eyeliner", "eyeshadow", "freckle", "mascara", "rouge", "cosmetic" }); };
+			const auto scarred = [](const std::string& s) { return AnyOf(s, { "scar", "gash", "wound", "scratch", "claw", "burn", "slash", "stitch", "marksmale", "marksfemale" }); };
+			const bool isPaint = painted(name) || (!scarred(name) && painted(mdl));
+			const std::string both = name + " " + mdl;
+			if (isPaint && AnyOf(both, { "skull" })) { slot = "skull paint"; if (paint < 10) { paint = 10; paintName = "Skull paint"; } }
+			else if (isPaint && AnyOf(both, { "warpaint", "war paint", "war_paint", "tribal" })) { slot = "war paint"; if (paint < 5) { paint = 5; paintName = "War paint"; } }
+			else if (isPaint) slot = "makeup (not counted)";
+			else { slot = "scar"; add("Scars", 4); }   // a scar, or a part nobody named: it counts as before
+		}
 		if (paintName) add(paintName, paint);
-		if (p->GetActorBase() && p->GetActorBase()->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kScar)) add("Scars", 4);
+		diag += std::format("scar slot {} shows {} -> {}", scar ? scar->GetFormEditorID() : "-", scarShows, slot);
+		static std::mutex diagLock;
+		static std::string lastDiag;
+		if (std::scoped_lock dl(diagLock); diag != lastDiag) { lastDiag = diag; spdlog::info("looks read: {}", diag); }   // once per change
 		add("Battle-hardened", std::min(8.0f, static_cast<float>(p->GetLevel()) * 0.15f));
 		return std::clamp(total, 0.0f, 100.0f);
 	}

@@ -84,6 +84,9 @@ namespace HB
 			{ "keyCode", "MCM", "Key (any)", "Set in the Mod Configuration Menu.", 0, 0, 281, 1, {} },
 			{ "padCode", "MCM", "Controller button (any)", "Set in the Mod Configuration Menu.", 0, 0, 281, 1, {} },
 			{ "padHold", "Controls", "Hold time", "How long the controller button must be held.", 6, 3, 15, 1, {}, "/ s" },
+			// (1.2.6) Nexus: "give us the option to rebind it; the hold E thing is not working well"
+			{ "holdActivate", "Controls", "Hold E for the quick dialogue", "Holding Activate (E / A) on someone opens Heartbound's quick dialogue. Off: E stays Skyrim's own - use the quick dialogue key from the Mod Configuration Menu instead.", 1, 0, 1, 1, {} },
+			{ "talkCode", "MCM", "Quick dialogue key (any)", "Set in the Mod Configuration Menu.", 0, 0, 281, 1, {} },
 			{ "difficulty", "Controls", "Difficulty", "How easily hearts are won.", 1, 0, 2, 1, { "Easy", "Normal", "Hard" } },
 			{ "showChances", "Controls", "Show success chances", "Shows the estimated chance in percent in the menu.", 1, 0, 1, 1, {} },
 			{ "sexAuto", "Display", "Intimate scenes run by themselves", "Heartbound leads (OStim auto mode). Off: you choose positions yourself.", 1, 0, 1, 1, { "Off", "On" }, "" },
@@ -119,6 +122,12 @@ namespace HB
 			{ "aboutUs", "Display", "\"About us...\" in conversations", "Who gets Heartbound's \"About us...\" line in Skyrim's own dialogue.", 0, 0, 3, 1,
 				{ "Everyone", "Women only", "Friends and up", "Off" } },
 			{ "awww", "Display", "Awwww - Interactive Touch", "With Awwww installed: your partners are lovers there, friends are friends, touches there count here, and someone hurt or jealous says no.", 1, 0, 1, 1, {} },
+			{ "oslAroused", "Display", "OSL Aroused", "With OSL Aroused installed: arousal colours what your people want right now, and a flirt or a disappointment moves it a little.", 1, 0, 1, 1, {} },
+			{ "afterglow", "Display", "OStim Afterglow", "With OStim Afterglow installed: devoted partners seek you out more, Heartbound waits while Afterglow speaks, and Heartbound's milestones count there too.", 1, 0, 1, 1, {} },
+			{ "realmforge", "Display", "Realmforge", "With Realmforge installed: your partner is your consort at court and cares about your deeds as a ruler.", 1, 0, 1, 1, {} },
+			{ "skyrimnet", "Display", "SkyrimNet", "With SkyrimNet installed: its AI knows how each person feels about you, and Heartbound's milestones become their memories.", 1, 0, 1, 1, {} },
+			{ "skyrimnetActions", "Display", "SkyrimNet: actions", "SkyrimNet's AI may let someone ask you for a kiss, a hug or a date - through Heartbound's own question, so you still decide.", 1, 0, 1, 1, {} },
+			{ "aftercare", "Display", "Post-Scene Aftercare", "With Post-Scene Aftercare installed: your partner waits for the bath and the bed and bathes along with you.", 1, 0, 1, 1, {} },
 			{ "jealousy", "Jealousy", "Jealousy", "Partners react when they see you with others.", 1, 0, 1, 1, {} },
 			{ "polyMode", "Jealousy", "Multiple partners", "How partners feel about there being others.", 1, 0, 2, 1,
 				{ "No one accepts it", "Depends on personality", "Everyone accepts it" } },
@@ -1006,6 +1015,7 @@ namespace HB
 			Rel tmp;
 			const Rel& r = rp ? *rp : tmp;
 			const auto t = GetTraits(a);
+			const float des = rp ? FeltDesire(a, r) : r.desire;   // (1.2.7) with OSL Aroused: desire coloured by arousal
 			const bool interested = InterestAllowed(a);
 			const float attr = Attraction(a);
 			const float charm = Charm() + GetLegendeMod(a).charm;   // reputation (Legende) counts as charm with her
@@ -1053,38 +1063,38 @@ namespace HB
 			} else if (act == "gift") {
 				e.chance = 100;
 			} else if (act == "hug") {
-				need(r.stage >= kFriend || r.desire >= 30, "You don't know each other well enough yet.");
+				need(r.stage >= kFriend || des >= 30, "You don't know each other well enough yet.");
 				e.chance = (partner || (r.friendMode && r.fLevel >= 1 && now >= r.fStrainUntil)) ? 100 : ClampI(35 + r.aff * 0.5f + r.trust * 0.2f + pm + (r.friendMode ? 15 : 0));
 			} else if (act == "hands" || act == "embrace") {
 				need(r.stage >= kSmitten || r.affair, Fill("That's for when {he} has feelings for you.", a));
-				e.chance = partner ? 100 : ClampI(40 + r.aff * 0.45f + r.desire * 0.2f + pm, 5, 98);
+				e.chance = partner ? 100 : ClampI(40 + r.aff * 0.45f + des * 0.2f + pm, 5, 98);
 			} else if (act == "carry") {
 				need(r.stage >= kPartner || r.affair, "Only with someone who's yours.");
 				e.chance = ClampI(55 + r.aff * 0.35f + pm + (t.pers == kProud ? -25 : 0) + (t.pers == kPlayful || t.pers == kRomantic ? 15 : 0), 5, 99);
 			} else if (act == "kiss") {
 				const int minS = Cfg("minStageKiss");
 				need(interested, Fill("{He} has no romantic interest in you.", a));
-				need(r.stage >= minS || r.desire >= 45, Tf("Only from “{0}” on – or with more desire.", { Tr(StageName(minS, IsFemale(a))) }));
-				e.chance = partner ? 97 : ClampI(8 + r.aff * 0.4f + r.desire * 0.5f + attr * 0.2f + pm);
+				need(r.stage >= minS || des >= 45, Tf("Only from “{0}” on – or with more desire.", { Tr(StageName(minS, IsFemale(a))) }));
+				e.chance = partner ? 97 : ClampI(8 + r.aff * 0.4f + des * 0.5f + attr * 0.2f + pm);
 			} else if (act == "intimate") {
 				const int minS = Cfg("minStageSex");
 				need(interested || fwbF, Fill("{He} has no romantic interest in you.", a));
-				need(r.stage >= minS || fwbF || (r.desire >= 70 && attr >= 60), Tf("Only from “{0}” on – or when desire runs high enough.", { Tr(StageName(minS, IsFemale(a))) }));
+				need(r.stage >= minS || fwbF || (des >= 70 && attr >= 60), Tf("Only from “{0}” on – or when desire runs high enough.", { Tr(StageName(minS, IsFemale(a))) }));
 				e.chance = fwbF ? ClampI(30 + r.fBond * 0.3f + t.libido * 0.35f + pm, 5, 95)
-				                : ClampI(r.desire * 0.6f + r.aff * 0.25f + t.libido * 0.25f - 22 + (partner ? 30 : 0) + pm, 3, 98);
+				                : ClampI(des * 0.6f + r.aff * 0.25f + t.libido * 0.25f - 22 + (partner ? 30 : 0) + pm, 3, 98);
 			} else if (act == "whisper") {
 				auto sp = FindSpecial(a);
 				need(sp && sp->invite, "Nothing to whisper about.");
 				need(interested, Fill("{He} has no romantic interest in you.", a));
-				need(r.stage >= kSmitten || r.affair || r.desire >= 45, Fill("{He} doesn't feel that close to you yet.", a));
+				need(r.stage >= kSmitten || r.affair || des >= 45, Fill("{He} doesn't feel that close to you yet.", a));
 				need(!g_rdv.active, "You already have a date planned.");
 				need(Near(a, 300.0f), Fill("Get close enough to whisper in {his} ear.", a));
-				e.chance = ClampI(25 + r.desire * 0.5f + r.aff * 0.3f + pm, 5, 95);
+				e.chance = ClampI(25 + des * 0.5f + r.aff * 0.3f + pm, 5, 95);
 			} else if (act == "dance") {
 				need(InInn() || (P()->GetParentCell() && !P()->GetParentCell()->IsInteriorCell()), "Find a tavern - or an open sky.");
 				need(Near(a, 900.0f), Fill("{He} has to be here with you.", a));
 				need(r.stage >= kFriend || r.affair, "You should be friends at least.");
-				e.chance = ClampI(30 + r.aff * 0.45f + r.desire * 0.2f + pm + (t.pers == kShy ? -15 : 0) + (t.pers == kPlayful || t.pers == kRomantic ? 10 : 0), 5, 97);
+				e.chance = ClampI(30 + r.aff * 0.45f + des * 0.2f + pm + (t.pers == kShy ? -15 : 0) + (t.pers == kPlayful || t.pers == kRomantic ? 10 : 0), 5, 97);
 			} else if (act == "dinner") {
 				need(InInn(), "Only in an inn or a tavern.");
 				need(Near(a, 900.0f), Fill("{He} has to be here with you.", a));
@@ -1097,7 +1107,7 @@ namespace HB
 				need(r.stage >= kSmitten || r.affair, "Only once you have fallen for each other.");
 				need(!g_rdv.active, "You already have a date planned.");
 				need(now >= r.blockedUntil, Fill("{He} is still hurt that you stood {him} up.", a));
-				e.chance = ClampI(30 + r.aff * 0.5f + r.desire * 0.3f + pm);
+				e.chance = ClampI(30 + r.aff * 0.5f + des * 0.3f + pm);
 			} else if (act == "relationship") {
 				need(interested, Fill("{He} has no romantic interest in you.", a));
 				need(r.stage == kSmitten, "You need to be in love with each other.");
@@ -1602,14 +1612,15 @@ namespace HB
 		} else if (act == "compliment") {
 			r.lastCompliment = now;
 			const bool fresh = r.stage < kFriend;   // (1.2) someone who barely knows you answers like it
-			if (ok) { Gain(r.aff, 3); AddSpark(a, r, 0.6f); if (InterestAllowed(a) && !r.friendzoned) Gain(r.desire, 2); Quote(a, Pick(fresh ? Txt::complimentNewOk : Txt::complimentOk), 1); Face(a, "blush", 5); }
+			if (ok) { Gain(r.aff, 3); AddSpark(a, r, 0.6f); if (InterestAllowed(a) && !r.friendzoned) Gain(r.desire, 2); Quote(a, Pick(fresh ? Txt::complimentNewOk : Txt::complimentOk), 1); Face(a, "blush", 5); if (InterestAllowed(a)) OslNudge(a, 2.0f, "Heartbound compliment"); }
 			else { Add(r.aff, -1); Quote(a, Pick(fresh ? Txt::complimentNewBad : Txt::complimentBad), 2); Face(a, "puzzled", 3); }
 		} else if (act == "flirt") {
 			r.lastFlirt = now;
 			const bool fresh = r.stage < kFriend;
-			if (ok) { Gain(r.desire, 7); Gain(r.aff, 2); Quote(a, Pick(fresh ? Txt::flirtNewOk : Txt::flirtOk), 1); Face(a, "blush", 5); }
+			if (ok) { Gain(r.desire, 7); Gain(r.aff, 2); Quote(a, Pick(fresh ? Txt::flirtNewOk : Txt::flirtOk), 1); Face(a, "blush", 5); OslNudge(a, 5.0f, "Heartbound flirt"); }
 			else {
 				Add(r.aff, -2); Add(r.desire, -1); r.lastRejected = now; r.flirtFails++;
+				OslNudge(a, -3.0f, "Heartbound flirt turned down");
 				const float attr = Attraction(a);
 				// (1.2) only friends can be "just friends": a stranger simply turns you down
 				const float fz = (r.friendzoned || fresh) ? 0.0f : (attr < 45.0f ? 0.25f : 0.08f) * static_cast<float>(r.flirtFails) * (r.aff >= 30 ? 1.0f : 0.4f);
@@ -1647,16 +1658,16 @@ namespace HB
 			else { Add(r.aff, -2); Add(r.desire, -3); Quote(a, Pick(Txt::sexBad), 2); Face(a, "annoyed", 3); r.lastRejected = now; }
 		} else if (act == "relationship") {
 			if (ok) {
-				r.stage = kPartner; r.affair = false; Gain(r.aff, 8); Gain(r.trust, 10);
+				r.stage = kPartner; r.affair = false; Gain(r.aff, 8); Gain(r.trust, 10); SendEvent("HB_Milestone", "partner", 0.0f, a);
 				Quote(a, Pick(Txt::relOk), 1);
 				Toast(Fill("♥ {n} is now your partner.", a), 4);
 			} else { Add(r.aff, -3); Quote(a, Pick(Txt::relBad), 2); }
 		} else if (act == "propose") {
 			r.lastPropose = now;
-			if (ok) { r.stage = kEngaged; Gain(r.aff, 10); Gain(r.trust, 10); Quote(a, Pick(Txt::proposeOk), 1); Toast(Fill("♥ You are now engaged to {n}.", a), 4); }
+			if (ok) { r.stage = kEngaged; Gain(r.aff, 10); Gain(r.trust, 10); SendEvent("HB_Milestone", "engaged", 0.0f, a); Quote(a, Pick(Txt::proposeOk), 1); Toast(Fill("♥ You are now engaged to {n}.", a), 4); }
 			else { Add(r.aff, -4); Quote(a, Pick(Txt::proposeBad), 2); }
 		} else if (act == "marry_private") {
-			r.stage = kMarried; Gain(r.aff, 10); Gain(r.trust, 10);
+			r.stage = kMarried; Gain(r.aff, 10); Gain(r.trust, 10); SendEvent("HB_Milestone", "married", 0.0f, a);
 			Toast(Fill(IsFemale(a) ? "♥ In a quiet ceremony, you exchanged vows. {n} is now your wife." : "♥ In a quiet ceremony, you exchanged vows. {n} is now your husband.", a), 4);
 		} else if (act == "marry_temple") {
 			r.templeMarriage = true;
@@ -1718,18 +1729,23 @@ namespace HB
 		} else if (kind == "cuddle") {
 			Gain(r.aff, 3); Gain(r.trust, 3); Gain(r.desire, 2); BondCare(a, r, 2);
 		} else if (kind == "night") {
-			r.nights++; Gain(r.aff, 4); Gain(r.trust, 3); BondCare(a, r, 5);
+			r.nights++; Gain(r.aff, 4); Gain(r.trust, 3); BondCare(a, r, 5); SendEvent("HB_Milestone", "night", 0.0f, a);
 			if (r.stage >= kPartner) BondRested();
 		} else if (kind == "meeting") {
 			r.meetings++; Gain(r.aff, 5); Gain(r.trust, 4);
 		} else if (kind == "dinner") {
-			r.meetings++; Gain(r.aff, 6); Gain(r.trust, 4); BondCare(a, r, 6);
+			r.meetings++; Gain(r.aff, 6); Gain(r.trust, 4); BondCare(a, r, 6); SendEvent("HB_Milestone", "dinner", 0.0f, a);
 			if (InterestAllowed(a) && !r.friendzoned) Gain(r.desire, 4);
 			AddSpark(a, r, 2.0f);
 			static const std::vector<const char*> lines = { "That was lovely. We should do this more often.", "I haven't laughed like that in a long time.",
 				"Good food, good company... I could get used to this.", "You know, I didn't expect you to be such good company." };
 			Quote(a, Pick(lines), 1);
 			Face(a, "happy", 6);
+		} else if (kind == "bath") {
+			// (1.2.7) Post-Scene Aftercare: {he} stayed with you through the bath afterwards
+			Gain(r.aff, 2); Gain(r.trust, 3); BondCare(a, r, 3);
+			r.together += 0.25f; SendEvent("HB_Milestone", "bath", 0.0f, a);
+			Face(a, "happy", 5);
 		}
 		UpdateStage(a, r);
 	}
@@ -2467,6 +2483,7 @@ namespace HB
 		else { Gain(r.aff, pts); if (loved) { Gain(r.desire, 3.0f * dimin); if (!special) { Quote(a, Pick(Txt::giftLove), 1); Face(a, "love", 5); } } else if (!special) { Quote(a, Pick(Txt::giftGood), 1); Face(a, "smile", 4); } }
 		if (loved && !r.likesKnown) { r.likesKnown = true; Toast(Fill(Tf("Now you know what {n} loves: {0}.", { Tr(CatName(t.likes)) }), a), 0); }
 		if (r.jeal > 0) Add(r.jeal, -std::min(15.0f, pts));
+		if (loved || r.giftSpecial) SendEvent("HB_Milestone", "gift", 0.0f, a);   // (1.2.7) Afterglow: a gift that touched {him}
 		if (r.giftSpecial) RomanticGift(a, r, t, dimin);
 		BondGift(a, r, r.giftBestCat, loved);
 		r.giftsToday++; r.gifts++; r.lastGift = Now();
@@ -2624,7 +2641,7 @@ namespace HB
 		} else if (act == "claim") {   // (1.1) Commanding: "You're mine now" - she makes it official
 			r.lastClaim = now;
 			if (ans == "a") {
-				r.stage = kPartner; r.affair = false; Gain(r.aff, 8); Gain(r.trust, 10); Gain(r.desire, 6);
+				r.stage = kPartner; r.affair = false; Gain(r.aff, 8); Gain(r.trust, 10); Gain(r.desire, 6); SendEvent("HB_Milestone", "partner", 0.0f, a);
 				Quote(a, Pick(std::vector<const char*>{ "Good. Then that's settled.", "I knew you'd say yes. I always know.", "Then you're mine. Don't forget it." }), 1);
 				Toast(Fill("♥ {n} is now your partner.", a), 4);
 				Face(a, "love", 6);
@@ -2638,7 +2655,7 @@ namespace HB
 		} else if (act == "npc_propose") {   // (1.1) Commanding: she asks for your hand
 			r.lastClaim = now; r.lastPropose = now;
 			if (ans == "a") {
-				r.stage = kEngaged; Gain(r.aff, 10); Gain(r.trust, 10);
+				r.stage = kEngaged; Gain(r.aff, 10); Gain(r.trust, 10); SendEvent("HB_Milestone", "engaged", 0.0f, a);
 				Quote(a, Pick(std::vector<const char*>{ "Then it's decided. Find us a priest - or I will.", "Good. I'd have asked again anyway." }), 1);
 				Toast(Fill("♥ You are now engaged to {n}.", a), 4);
 				Face(a, "love", 8);
@@ -2654,7 +2671,7 @@ namespace HB
 			r.secret = false;
 			r.lastConfess = now;
 			if (ans == "a") {
-				r.stage = kPartner; r.heartbroken = false; Gain(r.aff, 10); Gain(r.trust, 10); Gain(r.desire, 10);
+				r.stage = kPartner; r.heartbroken = false; Gain(r.aff, 10); Gain(r.trust, 10); Gain(r.desire, 10); SendEvent("HB_Milestone", "reconciled", 0.0f, a);
 				Quote(a, "You... really? I've waited so long to hear that.", 1);
 				Toast(Fill("♥ {n} is now your partner.", a), 4);
 				Face(a, "love", 8);
@@ -2800,6 +2817,7 @@ namespace HB
 		if (now > g_rdv.end && !g_rdv.met) {
 			Rel& r = GetRel(a);
 			Add(r.aff, -12); Add(r.trust, -15); Add(r.desire, -15);
+			OslNudge(a, -15.0f, "Heartbound: stood up");
 			if (r.aff >= 72.0f) LegendeAct("heart_broken", 0.5f, a);   // (1.1) checked before the -12 above: {he} cared a lot
 			r.stoodUp++; r.lastHurt = now; r.blockedUntil = now + 7.0;
 			Toast(Fill("{n} waited for you in vain. {He} is hurt.", a), 2);

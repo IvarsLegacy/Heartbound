@@ -86,7 +86,45 @@ namespace HB::AI
 
 		float Dist(RE::Actor* a) { return a->GetPosition().GetDistance(P()->GetPosition()); }
 
-		void Fire(const char* action, RE::Actor* a, float num = 0)
+		void Fire(const char* action, RE::Actor* a, float num = 0);
+	}
+
+	// (1.2.7) SkyrimNet: the AI chose an action for {him} (kiss, hug, date_invite). It goes through Heartbound like {his}
+	// own initiative - the same conditions, then {his} question to you. fire = false only checks.
+	bool SkyrimNetAction(RE::Actor* a, const std::string& act, bool fire)
+	{
+		// why not - in the log, once in a while per person (SkyrimNet asks often)
+		auto no = [&](const char* why) {
+			static std::unordered_map<RE::FormID, double> last;
+			if (a && RealNow() - last[a->GetFormID()] > 20.0) { last[a->GetFormID()] = RealNow(); spdlog::info("skyrimnet: {} '{}' not now - {}", Name(a), act, why); }
+			return false;
+		};
+		if (!a || HBOff() || !Cfg("skyrimnet") || !Cfg("skyrimnetActions")) return false;
+		if (act != "kiss" && act != "hug" && act != "date_invite") return false;
+		if (busy) return no("Heartbound busy");
+		std::scoped_lock l(Lock());
+		Rel* r = FindRel(a->GetFormID());
+		if (!r) return no("unknown");
+		if (!r->initAllowed || r->heartbroken || r->movedOn || r->friendMode) return no("not allowed for this person");
+		if (!ActorFree(a)) return no("busy (scene, sitting, combat, dialogue)");
+		if (!PlayerFree(false)) return no("player not free");
+		if (auto it = realCooldown.find(a->GetFormID()); it != realCooldown.end() && it->second > RealNow()) return no("asked a moment ago");
+		const bool interested = InterestAllowed(a);
+		bool ok = false;
+		if (act == "hug") ok = r->stage >= kFriend;
+		else if (act == "kiss") ok = interested && r->stage >= Cfg("minStageKiss");
+		else ok = Cfg("affairs") && interested && r->stage >= kSmitten && !g_rdv.active && Now() >= r->blockedUntil;
+		if (!ok) return no("stage or interest too low");
+		if (!fire) return true;
+		r->lastInit = Now();
+		spdlog::info("skyrimnet: {} chose '{}' - through Heartbound", Name(a), act);
+		Fire(act.c_str(), a);
+		return true;
+	}
+
+	namespace
+	{
+		void Fire(const char* action, RE::Actor* a, float num)
 		{
 			SetBusy(true);
 			realCooldown[a->GetFormID()] = RealNow() + 150.0;
@@ -117,9 +155,12 @@ namespace HB::AI
 			const bool interior = cell && cell->IsInteriorCell();
 			struct Cand { RE::Actor* a; const char* act; float w; };
 			std::vector<Cand> c;
+			const bool interestPlayerAroused = OslArousal(RE::PlayerCharacter::GetSingleton()) >= 70.0f;   // (1.2.7) OSL Aroused
 			for (auto a : NearbyActors(1900.0f)) {
 				Rel* r = FindRel(a->GetFormID());
 				if (!r || !r->initAllowed || !ActorFree(a)) continue;
+				if (AgBusy(a)) continue;   // (1.2.7) OStim Afterglow sends {him} to you or {he} has something to say: Afterglow first
+				const float des = FeltDesire(a, *r);   // (1.2.7) with OSL Aroused: desire coloured by arousal
 				if (auto it = realCooldown.find(a->GetFormID()); it != realCooldown.end() && it->second > RealNow()) continue;
 				// urgent ones first
 				if (r->neglected && r->stage >= kPartner) { r->reunionPending = false; Fire("neglect", a); return true; }
@@ -151,12 +192,12 @@ namespace HB::AI
 				if (now - r->lastInit < ((mine == kInfatuated || clingy) ? 0.7 : mine == kAloof ? 4.0 : leads ? 1.0 : 1.5) / 24.0) continue;   // (1.1) Aloof: rarely comes to you
 				// a secret crush: little signs, then one day the confession
 				if (r->secret && r->stage == kSmitten) {
-					const float sb = 0.5f + r->desire / 80.0f;
+					const float sb = 0.5f + des / 80.0f;
 					c.push_back({ a, "touch", 2.5f * sb });
 					c.push_back({ a, "smile", 1.5f * sb });
 					// the shy ones never say it: a rose appears in your pack (at most every two days)
 					if (GetTraits(a).pers == kShy && now - flowerAt[a->GetFormID()] > 2.0) c.push_back({ a, "flower", 1.2f * sb });
-					if (r->desire >= 55 && r->aff >= 55 && now >= r->blockedUntil && now - r->lastConfess > 3.0 && r->together >= 6.0f)
+					if (des >= 55 && r->aff >= 55 && now >= r->blockedUntil && now - r->lastConfess > 3.0 && r->together >= 6.0f)
 						c.push_back({ a, "confess", (2.0f + (r->jeal >= 30 ? 2.0f : 0.0f)) * sb });
 					continue;
 				}
@@ -166,7 +207,10 @@ namespace HB::AI
 					RE::Actor* sn = nullptr;
 					if (Spouse(a, &sn) && sn) { c.push_back({ a, "smile", 1.0f }); continue; }
 				}
-				const float base = (0.5f + (r->aff + r->desire) / 120.0f) * (leads ? 1.4f : 1.0f);
+				float base = (0.5f + (r->aff + des) / 120.0f) * (leads ? 1.4f : 1.0f);
+				// (1.2.7) Afterglow: a devoted partner (hearts 3..5) seeks you out a little more; OSL: you are visibly aroused
+				if (const int hearts = AgHearts(a); hearts >= 3) base *= 1.0f + (hearts - 2) * 0.1f;
+				if (r->stage >= kPartner && interestPlayerAroused) base *= 1.25f;
 				const bool interested = InterestAllowed(a);
 				// situations: the place and the moment make the request
 				{
@@ -180,7 +224,7 @@ namespace HB::AI
 					const bool clear = w && w->data.flags.any(RE::TESWeather::WeatherDataFlag::kPleasant);
 					if (!interior && wet && r->stage >= kFriend) use("sit_rain", 6.0f);
 					if (!interior && clear && close && interested && hour >= 18.0f && hour < 20.5f) use("sit_sunset", 7.0f);
-					if (InInn() && night && close && interested && r->desire >= 45 && Cfg("initSex")) use("sit_room", 6.0f);
+					if (InInn() && night && close && interested && des >= 45 && Cfg("initSex")) use("sit_room", 6.0f);
 					if (Cfg("drunk") && InInn() && r->stage >= kFriend && hour >= 16.0f) use("sit_drink", 5.0f);   // she buys you a drink
 					if (r->stage >= kPartner && StressLevel() >= 65.0f) use("sit_comfort", 9.0f);  // you look worn out: she comes to hold you
 					if (cell && cell->GetFormID() == 0x16BD7 && r->stage == kPartner) use("sit_mara", 12.0f);
@@ -218,7 +262,7 @@ namespace HB::AI
 						c.push_back({ a, "carry", 0.9f * base * (pers == kPlayful || pers == kBold ? 1.6f : 1.0f) });
 					if (pers == kShy && now - flowerAt[a->GetFormID()] > 2.0) c.push_back({ a, "flower", 1.0f * base });
 				}
-				if (interested && r->stage >= Cfg("minStageKiss")) c.push_back({ a, "kiss", (3.0f + r->desire / 25.0f) * base * (leads ? 1.5f : 1.0f) });
+				if (interested && r->stage >= Cfg("minStageKiss")) c.push_back({ a, "kiss", (3.0f + des / 25.0f) * base * (leads ? 1.5f : 1.0f) });
 				// (1.1) the ones who lead make it official themselves - they ask you to be theirs, and later for your hand
 				if (leads && interested && !r->affair && now - r->lastClaim > 3.0 && now - r->lastRejected > 1.0) {
 					if (r->stage == kSmitten && r->aff >= 55) c.push_back({ a, "claim", 2.0f * base });
@@ -226,14 +270,14 @@ namespace HB::AI
 				}
 
 				if (Cfg("initGifts") && r->stage >= kPartner && now - r->lastNpcGift > (demands ? 6.0 : 1.5)) c.push_back({ a, "gift", 1.2f * base });
-				if (Cfg("initSex") && r->initSexAllowed && interested && r->stage >= Cfg("minStageSex") && r->desire >= 55)
-					c.push_back({ a, "sex", (r->desire - 45.0f) / 12.0f * (night ? 2.0f : 0.7f) * (interior ? 1.4f : 1.0f) * base });
+				if (Cfg("initSex") && r->initSexAllowed && interested && r->stage >= Cfg("minStageSex") && des >= 55)
+					c.push_back({ a, "sex", (des - 45.0f) / 12.0f * (night ? 2.0f : 0.7f) * (interior ? 1.4f : 1.0f) * base });
 				{
 					// the bold ones do not ask with words: she undresses in front of you and waits
 					const int pers = GetTraits(a).pers;
 					const bool forward = pers == kBold || pers == kPassionate || pers == kPlayful || pers == kCommanding || pers == kDomineering;
-					if (forward && Cfg("initSex") && r->initSexAllowed && interested && r->desire >= 60 && r->stage >= kSmitten && (interior || night) && now - r->lastRejected > 1.0)
-						c.push_back({ a, "strip", (r->desire - 50.0f) / 20.0f * (pers == kBold ? 1.5f : 0.7f) * (night ? 1.6f : 1.0f) * base });
+					if (forward && Cfg("initSex") && r->initSexAllowed && interested && des >= 60 && r->stage >= kSmitten && (interior || night) && now - r->lastRejected > 1.0)
+						c.push_back({ a, "strip", (des - 50.0f) / 20.0f * (pers == kBold ? 1.5f : 0.7f) * (night ? 1.6f : 1.0f) * base });
 				}
 				if (Cfg("affairs") && interested && r->stage >= kSmitten && !g_rdv.active && now >= r->blockedUntil && hour >= 11 && hour < 19 && now - r->lastRejected > 1.0)
 					c.push_back({ a, "date_invite", 0.5f * base * (leads ? 3.0f : 1.0f) });
@@ -700,8 +744,10 @@ namespace HB::AI
 			auto ed = s->GetFormEditorID();
 			return (ed && *ed) ? ed : std::format("{:08X}", s->GetFormID());
 		};
-		return std::format("playerFree {} | playerScene {} | moveCtl {} actCtl {} | dialogue {} menusClear {} | {} | {} free {} scene {}",
+		auto pc = RE::PlayerControls::GetSingleton();
+		return std::format("playerFree {} | playerScene {} | moveCtl {} actCtl {} actHandlerOff {} | dialogue {} menusClear {} | {} | {} free {} scene {}",
 			PlayerFree(false), sceneName(p), cm ? cm->IsMovementControlsEnabled() : false, cm ? cm->IsActivateControlsEnabled() : false,
+			pc && pc->activateHandler ? pc->activateHandler->disabled : false,
 			ui ? ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) : false, MenusClear(), OverlayReport(), a ? Name(a) : "-", a ? ActorFree(a) : false, sceneName(a));
 	}
 }

@@ -353,7 +353,7 @@ namespace HB
 				static std::unordered_map<RE::FormID, int> blockedWhich;
 				for (auto& [id, r] : AllRels()) {
 					auto a = r->lifeState == 3 && r->resSlot >= 0 && !r->outWithYou ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
-					auto pk = a && a->Is3DLoaded() && !a->IsDead() && !a->IsInCombat() && !a->GetCurrentScene() && id != g_holdId.load() ? a->GetCurrentPackage() : nullptr;   // (1.2) a quest scene has her: hands off
+					auto pk = a && !UI::inScene && a->Is3DLoaded() && !a->IsDead() && !a->IsInCombat() && !a->GetCurrentScene() && id != g_holdId.load() ? a->GetCurrentPackage() : nullptr;   // (1.2) a quest scene has her: hands off
 					// trace (to find WHY Skyrim gives her its way-blocked package): every change of her package or of her "movement blocked" flag
 					{
 						static std::unordered_map<RE::FormID, std::uint64_t> lastSeen;

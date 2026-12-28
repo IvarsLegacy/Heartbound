@@ -19,6 +19,7 @@ Function SetBusy(bool abBusy) Global Native
 Function Toast(string asText, int aiKind = 0) Global Native
 Function Quote(Actor akActor, string asText, int aiKind = 5) Global Native
 int Function GetStage(Actor akActor) Global Native
+bool Function KeepsFaithful(Actor akActor) Global Native   ; (1.2.7) partner who does not share the player
 float Function GetStat(Actor akActor, string asKey) Global Native
 int Function GetSetting(string asKey) Global Native
 Function SetSetting(string asKey, int aiValue) Global Native
@@ -51,6 +52,11 @@ Function DebugSet(Actor akActor, float afAff, float afDesire, int aiStage = -1) 
 Function DebugInitiative(Actor akActor, string asAction) Global Native
 Function DebugFriend(Actor akActor, float afBond) Global Native   ; test: friendship value (1.1)
 Function OpenPerson(Actor akActor) Global Native
+Actor Function GetConsort() Global Native                     ; (1.2.7) Realmforge: partner/spouse at court, None = nobody
+Function RealmDeed(string asDeed) Global Native               ; (1.2.7) Realmforge: a deed of the ruler
+string Function SkyrimNetJson(Actor akActor) Global Native                 ; (1.2.7) SkyrimNet decorator data
+bool Function SkyrimNetCan(Actor akActor, string asAction) Global Native   ; (1.2.7) may SkyrimNet's AI choose this?
+bool Function SkyrimNetDo(Actor akActor, string asAction) Global Native    ; (1.2.7) ... then through Heartbound
 Function OpenTalk(Actor akActor) Global Native
 Function HoldStarted(Actor akActor) Global Native
 Function HoldEnded(Actor akActor) Global Native
