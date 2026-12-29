@@ -3,6 +3,9 @@
 //     and the chance they say yes use "felt desire" = 70 % Heartbound's grown desire + 30 % arousal. Heartbound's own
 //     moments that OSL cannot see (a flirt, a compliment, a talk that goes wrong) nudge arousal a little. OStim scenes are
 //     left to OSL itself, so nothing counts twice, and the two values never write each other back.
+//   (1.2.8) SLO Aroused NG (SexLabAroused.esm + SexlabArousedNG.dll, Nexus 151502): read only - its arousal faction
+//     (sla_Arousal 0x3FC36, rank 0..100, kept by its own scan of the people near you) colours desire the same way.
+//     Heartbound never writes to it; its own OStim plugin raises and lowers arousal in scenes.
 //   OStim Afterglow & Desires (OStimAfterglow.esp, Nexus 196178): its hearts (devotion faction) make a partner come to
 //     you a little more often; while Afterglow sends someone to you, or {he} still has a pillow-talk hint or a gift for
 //     you, Heartbound waits. Heartbound's own milestones go to Afterglow from Papyrus (HB_Afterglow.psc).
@@ -18,6 +21,7 @@ namespace HB
 		using GetFn = float (*)(RE::Actor*);
 		using ModFn = float (*)(RE::Actor*, float, bool);
 		GetFn g_oslGet = nullptr;
+		RE::TESFaction* g_slaArousal = nullptr;   // (1.2.8) SLO Aroused NG / SexLab Aroused: rank = arousal
 		ModFn g_oslMod = nullptr;
 		RE::TESFaction* g_agDevotion = nullptr;   // 0x929 rank = hearts 1..5 (only with Afterglow's "Stay the Night" on)
 		RE::TESFaction* g_agApproach = nullptr;   // 0xA2F while Afterglow sends {him} to you
@@ -43,6 +47,10 @@ namespace HB
 			spdlog::info("compat: OSL Aroused found (read {}, write {})", g_oslGet ? "yes" : "no", g_oslMod ? "yes" : "no");
 		}
 		if (auto dh = RE::TESDataHandler::GetSingleton()) {
+			if (!g_oslGet) {   // OSL Aroused brings a stub of the same file - its own reader comes first
+				g_slaArousal = dh->LookupForm<RE::TESFaction>(0x3FC36, "SexLabAroused.esm");
+				if (g_slaArousal) spdlog::info("compat: SLO Aroused NG / SexLab Aroused found (arousal read from its faction)");
+			}
 			g_agDevotion = dh->LookupForm<RE::TESFaction>(0x929, "OStimAfterglow.esp");
 			g_agApproach = dh->LookupForm<RE::TESFaction>(0xA2F, "OStimAfterglow.esp");
 			g_agPillow = dh->LookupForm<RE::TESFaction>(0x973, "OStimAfterglow.esp");
@@ -53,12 +61,12 @@ namespace HB
 		if (g_bath) spdlog::info("compat: Post-Scene Aftercare found");
 	}
 
-	bool OslThere() { return g_oslGet != nullptr; }
+	bool OslThere() { return g_oslGet != nullptr || g_slaArousal != nullptr; }
 
 	float OslArousal(RE::Actor* a)
 	{
-		if (!g_oslGet || !a || !Cfg("oslAroused") || HBOff()) return -1.0f;
-		const float v = g_oslGet(a);
+		if ((!g_oslGet && !g_slaArousal) || !a || !Cfg("oslAroused") || HBOff()) return -1.0f;
+		const float v = g_oslGet ? g_oslGet(a) : static_cast<float>(Rank(a, g_slaArousal));   // -1: not scanned yet
 		return (v >= 0.0f && v <= 100.0f) ? v : -1.0f;
 	}
 

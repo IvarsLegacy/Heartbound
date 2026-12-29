@@ -125,6 +125,11 @@ Function Init()
 	RegisterForModEvent("FMR_PregnancyCancelled", "OnFMRCancelled")
 	RegisterForModEvent("FMR_BabyMiscarriage", "OnFMRMiscarriage")
 	RegisterForModEvent("FMR_BabyDeath", "OnFMRBabyDeath")
+	; (1.2.8) Being Female NG (BeeingFemale.esm): the same, through its own events - Heartbound only listens
+	RegisterForModEvent("BeeingFemaleConception", "OnBFConception")
+	RegisterForModEvent("BeeingFemaleBirth", "OnBFBirth")
+	RegisterForModEvent("BeeingFemaleStillbirth", "OnBFStillbirth")
+	RegisterForModEvent("BeeingFemaleAbort", "OnBFAbort")
 	RegisterForSleep()
 	; (1.2.7) SkyrimNet: its decorators are registered again on every load
 	if Game.GetModByName("SkyrimNet.esp") != 255 && HB_Core.GetSetting("skyrimnet") != 0
@@ -1189,18 +1194,30 @@ string Function PickTender(Actor[] acts, string kind)
 		fixed[0] = "OARE_StandingHug"
 		fixed[1] = "OARE_StandingEmbrace"
 	endif
-	string actType = "kissing,frenchkissing"
+	; (1.2.8) Nexus: with no scenes picked by hand, hugs and kisses found nothing - the same words as Settings > Choose scenes
+	; (that list knows "cuddling", "embracing", "kissingneck" ... and scene tags), not only "hug" and "kissing"
+	string actType = "kissing,frenchkissing,kissingneck,kissingcheek,kissinghand,kissingforehead"
 	if kind == "hug"
-		actType = "hug,hugging"
+		actType = "hug,hugging,cuddling,embracing,holding"
 	endif
 	int tries = 0
 	while tries < 10
 		string s = OLibrary.GetRandomSceneWithAnyActionCSV(acts, actType)
-		if s != "" && OMetadata.FindAnyActionCSV(s, SexActions) < 0 && OMetadata.FindAnyActionCSV(s, GropeActions) < 0
+		if s != "" && !OMetadata.IsTransition(s) && OMetadata.FindAnyActionCSV(s, SexActions) < 0 && OMetadata.FindAnyActionCSV(s, GropeActions) < 0
 			return s
 		endif
 		tries += 1
 	endwhile
+	if kind == "hug"   ; packs that mark a hug only by a scene tag
+		tries = 0
+		while tries < 6
+			string s = OLibrary.GetRandomSceneWithAnySceneTagCSV(acts, "hug,hugging,cuddling,embracing")
+			if s != "" && !OMetadata.IsTransition(s) && OMetadata.FindAnyActionCSV(s, SexActions) < 0 && OMetadata.FindAnyActionCSV(s, GropeActions) < 0
+				return s
+			endif
+			tries += 1
+		endwhile
+	endif
 	int i = Utility.RandomInt(0, fixed.Length - 1)
 	int n = 0
 	while n < fixed.Length
@@ -1572,6 +1589,38 @@ EndEvent
 
 Event OnFMRBabyDeath(Form akCarrier, string asReason)
 	HB_Core.Fertility(akCarrier as Actor, None, 3)
+EndEvent
+
+; ---------------------------------------------------------------- (1.2.8) Being Female NG
+; mother first, then up to three possible fathers; a birth and a stillbirth come once per child (Heartbound counts a child once)
+Event OnBFConception(Form akMother, int aiChildCount, Form akFather0, Form akFather1, Form akFather2)
+	if akFather0
+		HB_Core.Fertility(akMother as Actor, akFather0 as Actor, 1)
+	endif
+	if akFather1 && akFather1 != akFather0
+		HB_Core.Fertility(akMother as Actor, akFather1 as Actor, 1)
+	endif
+	if akFather2 && akFather2 != akFather0 && akFather2 != akFather1
+		HB_Core.Fertility(akMother as Actor, akFather2 as Actor, 1)
+	endif
+EndEvent
+
+Event OnBFBirth(Form akMother, Form akFather, Form akBaby, string asBabyName, int aiBabySex)
+	HB_Core.Fertility(akMother as Actor, akFather as Actor, 2)
+EndEvent
+
+Event OnBFStillbirth(Form akMother, Form akFather)
+	HB_Core.Fertility(akMother as Actor, akFather as Actor, 3)
+EndEvent
+
+Event OnBFAbort(Form akMother, Form akFather, int aiState, string asReason)
+	if asReason == "stillbirth"   ; comes as its own Stillbirth event too
+		return
+	elseif asReason == "abortion"
+		HB_Core.Fertility(akMother as Actor, akFather as Actor, 4)
+	else
+		HB_Core.Fertility(akMother as Actor, akFather as Actor, 3)
+	endif
 EndEvent
 
 bool Function VirginityOn()

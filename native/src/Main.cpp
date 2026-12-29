@@ -82,6 +82,7 @@ namespace
 		// (1.2.5) the character, also for someone Heartbound has not met yet
 		if (k == "libido") return static_cast<float>(GetTraits(a).libido);
 		if (k == "pers") return static_cast<float>(GetTraits(a).pers);
+		if (k == "arousal") return OslArousal(a);   // (1.2.8) OSL / SLO Aroused, -1 without them
 		auto r = FindRel(a->GetFormID());
 		if (!r) return 0;
 		if (k == "aff") return r->aff;
@@ -715,7 +716,7 @@ using namespace std::literals;
 // one DLL for SE 1.5.97 and AE 1.6.x: all game addresses come from the Address Library (no fixed offsets),
 // version-dependent structs go through CommonLibSSE-NG's runtime accessors. VR is not supported (Prisma UI/OStim).
 SKSEPluginInfo(
-	.Version = { 1, 2, 7, 0 },
+	.Version = { 1, 2, 8, 0 },
 	.Name = "HerzensbandCore"sv,
 	.Author = "LencevioX"sv,
 	.SupportEmail = ""sv,

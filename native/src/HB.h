@@ -430,6 +430,7 @@ namespace HB
 	void RegisterHitSink();   // you strike someone who knows you: fear, a crossed-out heart, lasting damage
 	float StressLevel();                        // Stress and Fear: 0..100, -1 = not installed
 	void StressAdd(float delta, const char* why);
+	void StressFor(float delta, const char* key, RE::Actor* a);   // (1.2.8) key translated, then {n} filled in
 	int DrunkLevel(RE::Actor* a);        // 0 sober .. 3 (Heartbound's drunk ability)
 	RE::SpellItem* VomitSprayFor(RE::Actor* a);   // the spray spell, only if Animated Inebriation's model and sound are installed
 	void Drink(RE::Actor* a, RE::TESForm* drink);

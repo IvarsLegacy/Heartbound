@@ -658,6 +658,7 @@ namespace HB::AI
 			if (married && r->stage < kMarried && a->IsInFaction(married)) {
 				r->stage = kMarried;
 				Toast(Fill("♥ You are married. {n} is yours now.", a), 4);
+				StressAdd(-15.0f, "your wedding");   // (1.2.8)
 			}
 			// became lovers in Amorous Adventures since Heartbound met them: partners here too (once)
 			if (AmorousImport(a, *r)) Toast(Fill("♥ {n} is your partner now.", a), 4);

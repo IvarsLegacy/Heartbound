@@ -1135,7 +1135,8 @@ namespace HB::UI
 			if (!prisma->IsValid(menuView)) return;
 			prisma->Show(menuView);
 			prisma->Invoke(menuView, js.c_str());
-			prisma->Focus(menuView, !talkSession);   // the quick dialogue keeps the world running, like Skyrim's dialogue
+			// the quick dialogue keeps the world running, like Skyrim's dialogue; (1.2.8) the H menu too if the player wants it
+			prisma->Focus(menuView, !talkSession && Cfg("menuPause"));
 		});
 	}
 
@@ -1152,7 +1153,7 @@ namespace HB::UI
 	bool TalkingTo(RE::FormID id)
 	{
 		std::scoped_lock l(Lock());
-		return talkSession && talkHeld == id;
+		return (talkSession || !Cfg("menuPause")) && talkHeld && talkHeld == id;
 	}
 
 	void OpenTalk(RE::Actor* a)
@@ -1217,6 +1218,11 @@ namespace HB::UI
 		history.clear();
 		history.push_back("main");
 		person = a->GetFormID();
+		// (1.2.8) Nexus: the world keeps running in the menu - so she stands still and waits, as in the quick dialogue
+		if (!Cfg("menuPause") && !a->IsDead() && a->GetPosition().GetDistance(P()->GetPosition()) < 700.0f) {
+			talkHeld = a->GetFormID();
+			SendEvent("HB_Initiative", "talk_hold", 0.0f, a);
+		}
 		Open();
 	}
 

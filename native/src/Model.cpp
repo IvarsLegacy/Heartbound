@@ -122,11 +122,14 @@ namespace HB
 			{ "aboutUs", "Display", "\"About us...\" in conversations", "Who gets Heartbound's \"About us...\" line in Skyrim's own dialogue.", 0, 0, 3, 1,
 				{ "Everyone", "Women only", "Friends and up", "Off" } },
 			{ "awww", "Display", "Awwww - Interactive Touch", "With Awwww installed: your partners are lovers there, friends are friends, touches there count here, and someone hurt or jealous says no.", 1, 0, 1, 1, {} },
-			{ "oslAroused", "Display", "OSL Aroused", "With OSL Aroused installed: arousal colours what your people want right now, and a flirt or a disappointment moves it a little.", 1, 0, 1, 1, {} },
+			{ "oslAroused", "Display", "OSL / SLO Aroused", "With OSL Aroused or SLO Aroused NG installed: arousal colours what your people want right now. With OSL Aroused a flirt or a disappointment also moves it a little.", 1, 0, 1, 1, {} },
 			{ "afterglow", "Display", "OStim Afterglow", "With OStim Afterglow installed: devoted partners seek you out more, Heartbound waits while Afterglow speaks, and Heartbound's milestones count there too.", 1, 0, 1, 1, {} },
 			{ "realmforge", "Display", "Realmforge", "With Realmforge installed: your partner is your consort at court and cares about your deeds as a ruler.", 1, 0, 1, 1, {} },
 			{ "skyrimnet", "Display", "SkyrimNet", "With SkyrimNet installed: its AI knows how each person feels about you, and Heartbound's milestones become their memories.", 1, 0, 1, 1, {} },
 			{ "skyrimnetActions", "Display", "SkyrimNet: actions", "SkyrimNet's AI may let someone ask you for a kiss, a hug or a date - through Heartbound's own question, so you still decide.", 1, 0, 1, 1, {} },
+			{ "menuPause", "Display", "The menu pauses the game", "On: the world stops while the Heartbound menu (H) is open. Off: it keeps running (as with Skyrim Souls RE) - the person you opened it on stands still and waits for you.", 1, 0, 1, 1, {} },
+			{ "stress", "Display", "Stress and Fear", "With Stress and Fear installed: love eases your stress - a no, a breakup or a loss raises it.", 1, 0, 1, 1, {} },
+			{ "stressScenes", "Display", "Stress and Fear: intimate scenes", "Whether intimate scenes ease your stress. Auto: only if no other mod (OStress, OStim On Demand Stress Relief) does it already.", 0, 0, 2, 1, { "Auto", "Always", "Never" } },
 			{ "aftercare", "Display", "Post-Scene Aftercare", "With Post-Scene Aftercare installed: your partner waits for the bath and the bed and bathes along with you.", 1, 0, 1, 1, {} },
 			{ "jealousy", "Jealousy", "Jealousy", "Partners react when they see you with others.", 1, 0, 1, 1, {} },
 			{ "polyMode", "Jealousy", "Multiple partners", "How partners feel about there being others.", 1, 0, 2, 1,
@@ -743,13 +746,16 @@ namespace HB
 	}
 
 	// every personality takes a broken heart differently
+	bool StressBridge();   // (1.2.8) further down, with Stress and Fear
+	void RejectStress(RE::Actor* a, const Rel& r, float base, bool byYou);
+
 	void Heartbreak(RE::Actor* a, Rel& r, bool byPlayer)
 	{
 		const auto t = GetTraits(a);
 		const double now = Now();
 		r.heartbroken = true; r.secret = false; r.confessed = true;
 		r.aaImported = 1;   // (1.2) a broken heart here: never taken over again from Amorous Adventures / On Demand
-		StressAdd(20.0f, "a broken heart");
+		if (byPlayer) StressFor(12.0f, "breaking up with {n}", a);   // (1.2.8) was +20 for every broken heart, also hers
 		r.desire = 0; r.jeal = 0; r.lastHurt = now;
 		float days = 7;
 		const char* line = "I see. Forget I said anything.";
@@ -1707,6 +1713,16 @@ namespace HB
 		} else if (act.starts_with("fr_")) {
 			res = FriendApply(a, r, act, ok);
 		}
+		if (res == 0) {   // (1.2.8) a no stings
+			static const std::unordered_map<std::string_view, float> sting = { { "compliment", 1 }, { "flirt", 3 }, { "hug", 2 }, { "hands", 2 },
+				{ "embrace", 2 }, { "carry", 2 }, { "kiss", 4 }, { "intimate", 3 }, { "relationship", 6 }, { "propose", 8 }, { "apologize", 4 },
+				{ "poly_talk", 3 }, { "dance", 2 }, { "dinner", 2 }, { "date", 3 }, { "whisper", 2 } };
+			if (auto s = sting.find(act); s != sting.end()) RejectStress(a, r, s->second, false);
+		} else if (res == 1) {   // (1.2.8) ... and a yes is a weight off your shoulders
+			if (act == "relationship" || act == "propose") StressFor(-8.0f, "{n} said yes", a);
+			else if (act == "marry_private") StressAdd(-15.0f, "your wedding");
+			else if (act == "apologize") StressFor(-5.0f, "making up with {n}", a);
+		}
 		FriendCare(a, r, act, res);
 		UpdateStage(a, r);
 		spdlog::info("attempt {} {} chance {} -> {} (aff {:.0f} des {:.0f} trust {:.0f} stage {})", Name(a), act, ev.chance, res, r.aff, r.desire, r.trust, r.stage);
@@ -1719,6 +1735,18 @@ namespace HB
 		std::scoped_lock l(g_lock);
 		Rel& r = GetRel(a);
 		const double now = Now();
+		// (1.2.8) closeness eases stress - unless another mod (OStress) already does it after every OStim scene
+		const int sceneMode = Cfg("stressScenes");   // 0 auto, 1 always, 2 never
+		if ((kind == "sex" || kind == "cuddle") && sceneMode != 2 && (sceneMode == 1 || !StressBridge())) {
+			static double lastScene = -99.0;
+			if (now - lastScene > 0.01) {   // a group scene ends once for each person in it: count it once
+				lastScene = now;
+				const float d = r.stage >= kPartner ? -15.0f : r.stage >= kSmitten ? -10.0f : -6.0f;
+				StressFor(kind == "cuddle" ? d * 0.6f : d, r.stage >= kSmitten ? "close to {n}" : "a moment with {n}", a);
+			}
+		}
+		if (kind == "meeting") StressFor(-8.0f, "a date with {n}", a);
+		if (kind == "dinner") StressFor(-10.0f, "dinner with {n}", a);
 		if (kind == "sex") {
 			r.intimate++; r.lastIntimate = now;
 			Gain(r.aff, r.stage >= kPartner ? 4 : 6); Gain(r.trust, 3);
@@ -2037,7 +2065,7 @@ namespace HB
 	void StressAdd(float delta, const char* why)
 	{
 		auto dh = RE::TESDataHandler::GetSingleton();
-		if (!dh) return;
+		if (!dh || !Cfg("stress")) return;
 		auto total = dh->LookupForm<RE::TESGlobal>(0x801, "Stress and Fear.esp");
 		auto on = dh->LookupForm<RE::TESGlobal>(0x8A5, "Stress and Fear.esp");
 		if (!total || (on && on->value <= 0.0f)) return;
@@ -2046,6 +2074,39 @@ namespace HB
 		spdlog::info("stress {:.0f} -> {:.0f} ({})", before, total->value, why);
 		if (std::abs(total->value - before) >= 4.0f)
 			Toast(Tf(delta < 0 ? "Your stress eases: {0}" : "Your stress rises: {0}", { Tr(why) }), delta < 0 ? 1 : 0);
+	}
+
+	// (1.2.8) the reason in the player's language first, then the name filled in
+	void StressFor(float delta, const char* key, RE::Actor* a) { StressAdd(delta, Fill(Tr(key), a).c_str()); }
+
+	// (1.2.8) a mod that already eases stress in OStim scenes: OStress (after every scene) or OStim On Demand's optional
+	// "Stress Relief" (OODSR.esp, at every climax). Then Heartbound leaves scenes to it.
+	bool StressBridge()
+	{
+		static int known = -1;
+		if (known < 0) {
+			auto dh = RE::TESDataHandler::GetSingleton();
+			known = 0;
+			std::string found;
+			for (auto n : { "OStress.esp", "OStress.esl", "OODSR.esp", "OODSR.esl" })
+				if (dh && (dh->LookupLoadedModByName(n) || dh->LookupLoadedLightModByName(n))) { known = 1; found += found.empty() ? n : std::string(", ") + n; }
+			spdlog::info("stress in OStim scenes: {}", known ? found + " found - Heartbound leaves scenes to it" : std::string("no other mod found"));
+		}
+		return known == 1;
+	}
+
+	// (1.2.8) a no stings - more from someone you love; turning down someone who cares for you weighs too.
+	// Several within an hour count half, so a string of refusals does not pile up.
+	void RejectStress(RE::Actor* a, const Rel& r, float base, bool byYou)
+	{
+		static double last = -99.0;
+		const double now = Now();
+		float d = base;
+		if (byYou) d *= 0.5f + std::clamp(r.aff, 0.0f, 100.0f) / 100.0f;
+		else d *= r.stage >= kPartner ? 1.5f : r.stage >= kSmitten ? 1.2f : 1.0f;
+		if (now - last < 1.0 / 24.0) d *= 0.5f;
+		last = now;
+		StressFor(d, byYou ? "turning {n} down" : "{n} turned you down", a);
 	}
 
 	// how drunk someone is: the ability Heartbound gave them (Herzensband.esp 0x957..0x959) - it is also the saved state
@@ -2514,6 +2575,14 @@ namespace HB
 		if (yes && act.starts_with("sit_")) FriendCare(a, r, "i_" + act, 1);
 		if (act == "fr_npc_offer") FriendNpcOfferAnswer(a, r, ans);   // (1.1) {he} asked whether you want to be friends
 		if (ans == "b" && act != "guilt_trip") r.lastDeclined = now;
+		if (ans == "b") {   // (1.2.8) saying no to someone is not easy either
+			static const std::unordered_map<std::string_view, float> no = { { "kiss", 2 }, { "hug", 2 }, { "hands", 2 }, { "embrace", 2 },
+				{ "carry", 2 }, { "sex", 2 }, { "bed_join", 2 }, { "strip", 2 }, { "proposition", 3 }, { "date_invite", 3 }, { "admire_approach", 3 },
+				{ "claim", 4 }, { "npc_propose", 5 }, { "confess", 5 }, { "fr_npc_offer", 2 }, { "fr_plus_ask", 2 } };
+			if (auto s = no.find(act); s != no.end()) RejectStress(a, r, s->second, true);
+		}
+		if (ans == "a" && (act == "claim" || act == "npc_propose" || act == "confess")) StressFor(-8.0f, "saying yes to {n}", a);
+		if (act == "confront") StressFor(4.0f, "{n} confronts you", a);   // (1.2.8) a jealous scene is never restful
 		if (act == "love_say") {   // (1.1) "I just wanted to say: I love you" - one button
 			if (ans != "t") {
 				const float k = GetTraits(a).pers == kAloof ? 2.0f : 1.0f;   // from someone who rarely says it, it means twice as much
@@ -2568,8 +2637,8 @@ namespace HB
 			else { Quote(a, Pick(std::vector<const char*>{ "Of course. Forget I asked - nothing changes between us.", "Fair enough. Friends it is. Always." }), 6); Face(a, "smile", 4); }
 			spdlog::info("friendship: {} asked for more between friends -> {}", Name(a), ans);
 		}   // (1.1) a drink, a moment in the rain: friendship grows
-		if ((act == "sleep_after" || act == "sleep_cuddle") && ans == "a") StressAdd(-20.0f, Fill("a night in {n}'s arms", a).c_str());
-		if (act == "sit_comfort" && ans == "a") StressAdd(-12.0f, Fill("{n} holds you", a).c_str());
+		if ((act == "sleep_after" || act == "sleep_cuddle") && ans == "a") StressFor(-20.0f, "a night in {n}'s arms", a);
+		if (act == "sit_comfort" && ans == "a") StressFor(-12.0f, "{n} holds you", a);
 		if (act == "sit_drink" && ans == "a") {
 			// she buys you one - and one for herself: you drink together
 			auto d = TavernDrink();
@@ -2688,7 +2757,7 @@ namespace HB
 			}
 		} else if (act == "worry") {
 			r.lastWorry = now;
-			if (ans == "a") { Gain(r.aff, 3); Gain(r.trust, 4); StressAdd(-8.0f, Fill("{n} looked after you", a).c_str()); }
+			if (ans == "a") { Gain(r.aff, 3); Gain(r.trust, 4); StressFor(-8.0f, "{n} looked after you", a); }
 			else if (ans == "b") { Add(r.aff, -2); Quote(a, "Fine. Next time I'll just watch you die, then.", 2); }
 		} else if (act == "neglect" && GetTraits(a).pers == kDomineering) {   // (1.1) she doesn't plead - she demands
 			r.neglected = false;
@@ -2818,6 +2887,7 @@ namespace HB
 			Rel& r = GetRel(a);
 			Add(r.aff, -12); Add(r.trust, -15); Add(r.desire, -15);
 			OslNudge(a, -15.0f, "Heartbound: stood up");
+			StressFor(5.0f, "you stood {n} up", a);   // (1.2.8)
 			if (r.aff >= 72.0f) LegendeAct("heart_broken", 0.5f, a);   // (1.1) checked before the -12 above: {he} cared a lot
 			r.stoodUp++; r.lastHurt = now; r.blockedUntil = now + 7.0;
 			Toast(Fill("{n} waited for you in vain. {He} is hurt.", a), 2);
@@ -2962,10 +3032,40 @@ namespace HB
 		UpdateStage(a, r);
 	}
 
+	// (1.2.8) someone you love dies: grief (Stress and Fear)
+	void OnLovedOneDied(RE::FormID id)
+	{
+		if (g_off) return;
+		auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+		if (!a) return;
+		std::scoped_lock l(g_lock);
+		Rel* r = FindRel(id);
+		if (!r) return;
+		float d = r->stage >= kMarried ? 30.0f : r->stage >= kPartner ? 25.0f : r->stage >= kSmitten ? 10.0f : r->aff >= 70.0f ? 6.0f : 0.0f;
+		if (r->heartbroken || r->movedOn) d *= 0.5f;
+		spdlog::info("died: {} (stage {}, aff {:.0f}) - grief {:.0f}", Name(a), r->stage, r->aff, d);
+		if (d > 0.0f) StressFor(d, "losing {n}", a);
+	}
+
+	namespace
+	{
+		struct DeathSink : RE::BSTEventSink<RE::TESDeathEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent* e, RE::BSTEventSource<RE::TESDeathEvent>*) override
+			{
+				if (!e || !e->dead || !e->actorDying) return RE::BSEventNotifyControl::kContinue;
+				const RE::FormID id = e->actorDying->GetFormID();
+				SKSE::GetTaskInterface()->AddTask([id] { OnLovedOneDied(id); });
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+	}
+
 	void RegisterHitSink()
 	{
 		static HitSink sink;
-		if (auto src = RE::ScriptEventSourceHolder::GetSingleton()) src->AddEventSink<RE::TESHitEvent>(&sink);
+		static DeathSink death;   // (1.2.8)
+		if (auto src = RE::ScriptEventSourceHolder::GetSingleton()) { src->AddEventSink<RE::TESHitEvent>(&sink); src->AddEventSink<RE::TESDeathEvent>(&death); }
 	}
 
 	void DailyUpkeep()
