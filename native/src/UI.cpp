@@ -788,17 +788,7 @@ namespace HB::UI
 					return;
 				}
 				if (c == "do:reset" && a) {
-					Rel& r = GetRel(a);
-					const auto voice = r.voicePick;   // (1.3) the voice you picked is not part of the relationship - it stays
-					const auto awwwRank = r.awwwRank; // (1.3) what Heartbound set in Awww's faction - so it is taken back now, not left at "lover"
-					r = Rel{};
-					r.voicePick = voice;
-					r.awwwRank = awwwRank;
-					// (1.3) user report: after "forget everything" OStim On Demand / Amorous Adventures still listed {him} as your lover,
-					// and Heartbound took {him} over again a second later. Now those mods forget too
-					AmorousForget(a, r);
-					r.firstMet = Now();
-					r.lastDecay = Today();
+					ForgetEverything(a);   // (1.3.1) one place for the whole reset (the self-test uses it too)
 					Toast(Fill("You and {n} – back to the very beginning.", a), 0);
 					page = "person";
 					history.clear();
@@ -1074,6 +1064,10 @@ namespace HB::UI
 
 	static std::vector<RE::ControlMap::UEFlag> g_locked;   // what BlockActivate took (only what was free before)
 	static std::vector<RE::ControlMap::UEFlag> g_lockedAtScene;   // (1.2.6) ours were still taken when an OStim scene began
+	// (1.3) what we gave back last, and when: OStim starts its scene ~0.5 s after the yes - before our give-back (600 ms later)
+	// and before Heartbound hears of the scene. OStim then saw E locked and locked it again at the scene's end.
+	static std::vector<RE::ControlMap::UEFlag> g_lastGiven;
+	static std::chrono::steady_clock::time_point g_lastGivenAt{};
 
 	// (1.2.6) Nexus: after a hug, E did nothing any more - until the quick dialogue was opened and closed again.
 	// The hug was picked in our menu, and OStim's scene began within the 0.6 s before we give Activate back. The game
@@ -1081,7 +1075,13 @@ namespace HB::UI
 	// again, though we had long given it back. So: what we still held at the start of a scene comes back after it.
 	void SceneControls(bool started)
 	{
-		if (started) { g_lockedAtScene = g_locked; return; }
+		if (started) {
+			g_lockedAtScene = g_locked;
+			if (std::chrono::steady_clock::now() - g_lastGivenAt < std::chrono::seconds(4))   // (1.3) given back just before the scene
+				for (auto f : g_lastGiven)
+					if (std::find(g_lockedAtScene.begin(), g_lockedAtScene.end(), f) == g_lockedAtScene.end()) g_lockedAtScene.push_back(f);
+			return;
+		}
 		if (g_lockedAtScene.empty()) return;
 		auto want = std::make_shared<std::vector<RE::ControlMap::UEFlag>>(std::move(g_lockedAtScene));
 		g_lockedAtScene.clear();
@@ -1132,6 +1132,8 @@ namespace HB::UI
 				if (auto cm = RE::ControlMap::GetSingleton())
 					for (auto f : g_locked) cm->ToggleControls(f, true, false);
 				spdlog::info("controls given back: {}", g_locked.size());
+				g_lastGiven = g_locked;
+				g_lastGivenAt = std::chrono::steady_clock::now();
 				g_locked.clear();
 			});
 		}).detach();

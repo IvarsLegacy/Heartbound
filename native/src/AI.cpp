@@ -658,20 +658,30 @@ namespace HB::AI
 			}
 			r->lastSeen = now;
 			LegendeHearStories(a, *r, 0.25, false);   // (1.1) rumours reach the people around you too - every few hours
-			if (married && r->stage < kMarried && a->IsInFaction(married)) {
-				r->stage = kMarried;
-				Toast(Fill("♥ You are married. {n} is yours now.", a), 4);
-				StressAdd(-15.0f, "your wedding");   // (1.2.8)
+			if (married && a->IsInFaction(married)) {
+				// (1.3.1) once only: Skyrim never takes the marriage back, so after a breakup or "forget everything" {he} would be
+				// "married" again a second later
+				if (!r->wedSeen && r->stage < kMarried) {
+					r->stage = kMarried;
+					Toast(Fill("♥ You are married. {n} is yours now.", a), 4);
+					StressAdd(-15.0f, "your wedding");   // (1.2.8)
+				}
+				r->wedSeen = 1;
 			}
 			// became lovers in Amorous Adventures since Heartbound met them: partners here too (once)
 			if (AmorousImport(a, *r)) Toast(Fill("♥ {n} is your partner now.", a), 4);
 			OnDemandBreakup(a, *r);   // (1.2) you broke up in OStim On Demand: here too
+			// (1.3.1) every end of a partnership, whoever ended it and however: the other mods let go too (EndedHere)
+			bool ended = false;
+			if (r->stage >= kPartner) r->wasPartner = 1;
+			else if (r->wasPartner) { r->wasPartner = 0; ended = true; EndedHere(a, *r); }
 			// Skyrim's own relationship rank follows the bond: friend 1, in love 2, partner / engaged / married 4 = lover;
 			// (1.1) friends in Heartbound's friendship: friend and good friend 1, close friend 2 (confidant), best friend 3 (ally) - never lover
 			{
 				int rank = r->friendMode ? FriendRank(*r) : r->stage >= kPartner ? 4 : r->stage >= kSmitten ? 2 : r->stage >= kFriend ? 1 : 0;
 				int down = 0;
 				if (r->movedOn || (r->heartbroken && r->stage < kPartner)) { rank = std::min(rank, 1); down = 1; }
+				if (ended) { rank = std::min(rank, 3); down = 1; }   // (1.3.1) from lover down, or On Demand takes {him} back after the next scene
 				const int code = rank * 2 + down;
 				if (auto it = sentRank.find(a->GetFormID()); it == sentRank.end() || it->second != code) {
 					sentRank[a->GetFormID()] = code;
@@ -737,6 +747,19 @@ namespace HB::AI
 	}
 
 	// (1.2) test: would Heartbound start something right now - and if not, why (quest scenes, cutscenes, after a talk)
+	// (1.3.1) Tester: after "forget everything" Lydia became a partner again after every hug. Skyrim's relationship rank stayed
+	// at 4 (lover) - Heartbound lowers it only for someone who moved on - and OStim On Demand took a rank-4 person back
+	// into its lover faction after each OStim scene; Heartbound then took {him} over from there. Now the rank goes down
+	// from lover to ally (3, as a housecarl's or a follower's; nothing lower is touched) and On Demand's lover faction is left.
+	void ForgetRank(RE::Actor* a)
+	{
+		if (!a) return;
+		const int code = 3 * 2 + 1;   // want 3, lowering allowed
+		sentRank[a->GetFormID()] = code;
+		SendEvent("HB_Initiative", "rank", static_cast<float>(code), a);
+		spdlog::info("forget: {} - Skyrim's relationship rank down from lover to ally (3), out of On Demand's lover faction", Name(a));
+	}
+
 	std::string QuietReport(RE::Actor* a)
 	{
 		auto p = P();

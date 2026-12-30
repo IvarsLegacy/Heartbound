@@ -730,7 +730,7 @@ using namespace std::literals;
 // one DLL for SE 1.5.97 and AE 1.6.x: all game addresses come from the Address Library (no fixed offsets),
 // version-dependent structs go through CommonLibSSE-NG's runtime accessors. VR is not supported (Prisma UI/OStim).
 SKSEPluginInfo(
-	.Version = { 1, 3, 0, 0 },
+	.Version = { 1, 3, 1, 0 },
 	.Name = "HerzensbandCore"sv,
 	.Author = "LencevioX"sv,
 	.SupportEmail = ""sv,

@@ -412,17 +412,60 @@ namespace HB
 	// factions (Amorous Adventures, OStim On Demand) and - as On Demand's own reset does - joins its "second chance".
 	// Skyrim's relationship rank follows Heartbound's stage by itself (back to 0). Become lovers there again later and
 	// Heartbound takes it over as before (aaImported 2 = forgotten: cleared once {he} is out of the lover factions).
-	void AmorousForget(RE::Actor* a, Rel& r)
+	namespace {
+	bool LeaveLoverFactions(RE::Actor* a)
 	{
-		if (!a) return;
 		bool was = false;
 		for (auto f : LoverFactions())
 			if (a->IsInFaction(f)) { a->AddToFaction(f, -1); was = true; }   // -1 = not a member
 		if (was)
 			if (auto dh = RE::TESDataHandler::GetSingleton())
 				if (auto second = dh->LookupForm<RE::TESFaction>(0x8F54A3, "OOD.esp")) a->AddToFaction(second, 0);   // OODSecondChance
+		return was;
+	}
+	}
+
+	void AmorousForget(RE::Actor* a, Rel& r)
+	{
+		if (!a) return;
+		const bool was = LeaveLoverFactions(a);
 		r.aaImported = 2;
 		spdlog::info("forget: {} - {}", Name(a), was ? "out of the lover factions of Amorous Adventures / OStim On Demand" : "no lover there");
+	}
+
+	// (1.3.1) user: "such edge cases - check whether they exist with the other mods too". After "forget everything" On Demand
+	// made a former partner its lover again (Skyrim's rank stayed 4). The same was true for every breakup that did not go
+	// through a broken heart - when {he} breaks up with you (jealous, insulted, the Domineering "we're done"): rank 4 stayed,
+	// {he} stayed in Amorous Adventures' / On Demand's lover factions, and Heartbound took {him} back as partner from there.
+	// Now the per-second pass notices every end of a partnership, whatever caused it, and calls this once: out of those
+	// lover factions, never taken over from them again by itself (as after a broken heart), and the pass lowers Skyrim's rank from lover.
+	// Skyrim's own marriage is taken over once only (Rel::wedSeen).
+	void EndedHere(RE::Actor* a, Rel& r)
+	{
+		if (!a) return;
+		const bool was = LeaveLoverFactions(a);
+		r.aaImported = 1;
+		spdlog::info("breakup: {} - no longer partners: {}, Skyrim's relationship rank goes down from lover", Name(a),
+			was ? "out of the lover factions of Amorous Adventures / OStim On Demand" : "no lover there in other mods");
+	}
+
+	void ForgetEverything(RE::Actor* a)
+	{
+		if (!a) return;
+		Rel& r = GetRel(a);
+		const auto voice = r.voicePick;   // (1.3) the voice you picked is not part of the relationship - it stays
+		const auto awwwRank = r.awwwRank; // (1.3) what Heartbound set in Awww's faction - so it is taken back now, not left at "lover"
+		const auto wed = r.wedSeen;       // (1.3.1) Skyrim's marriage was taken over already - not again a second later
+		r = Rel{};
+		r.voicePick = voice;
+		r.awwwRank = awwwRank;
+		r.wedSeen = wed;
+		// (1.3) user report: after "forget everything" OStim On Demand / Amorous Adventures still listed {him} as your lover,
+		// and Heartbound took {him} over again a second later. Now those mods forget too
+		AmorousForget(a, r);
+		AI::ForgetRank(a);   // (1.3.1) or On Demand makes {him} its lover again at the next scene (rank still 4)
+		r.firstMet = Now();
+		r.lastDecay = Today();
 	}
 
 	bool AmorousImport(RE::Actor* a, Rel& r)

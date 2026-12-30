@@ -96,6 +96,104 @@ namespace HB
 				Toast("♥ Heartbound self-test: toast", 1);
 				UI::SetGuide("♥ Self-test · guide line");
 			});
+			if (withScene == 6) {   // (1.3.1) user: the same edge cases with every mod. A partnership that ends here (she breaks up,
+				// "forget everything") must not come back by itself - tested with Skyrim's own marriage, the one outside source of
+				// "partner again" the bare test copy has (Amorous Adventures / On Demand are not installed there)
+				const RE::FormID who = nearest;
+				Rel saved{};
+				bool wasWed = false;
+				auto married = RE::TESForm::LookupByID<RE::TESFaction>(0xC6472);
+				auto with = [&](auto f) { Main([&] { if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) { std::scoped_lock l(Lock()); f(a, GetRel(a)); } }); };
+				check(who && married, "ended: someone nearby, PlayerMarriedFaction there");
+				if (who && married) {
+					int st = 0, wp = 0, ws = 0, aa = 0;
+					with([&](RE::Actor* a, Rel& r) { saved = r; wasWed = a->IsInFaction(married); a->AddToFaction(married, 0); });   // a Skyrim wedding
+					Sleep(3.0);
+					with([&](RE::Actor*, Rel& r) { st = r.stage; wp = r.wasPartner; ws = r.wedSeen; });
+					check(st == kMarried && wp && ws, std::format("ended: Skyrim's wedding taken over (stage {}, partner seen {}, wedding seen {})", st, wp, ws));
+					with([&](RE::Actor*, Rel& r) { r.stage = kFriend; r.desire = 10.0f; });   // {he} breaks up: "Then we are finished." (no broken heart)
+					Sleep(3.0);
+					with([&](RE::Actor*, Rel& r) { st = r.stage; wp = r.wasPartner; aa = r.aaImported; });
+					check(st == kFriend, std::format("ended: after {}'s own breakup not married again by itself (stage {})", Name(RE::TESForm::LookupByID<RE::Actor>(who)), st));
+					check(!wp && aa == 1, std::format("ended: the breakup reached the other mods (partner seen {}, taken-over mark {})", wp, aa));
+					with([&](RE::Actor*, Rel& r) { r.stage = kMarried; });   // together again
+					Sleep(3.0);
+					with([&](RE::Actor* a, Rel&) { ForgetEverything(a); });
+					Sleep(3.0);
+					with([&](RE::Actor*, Rel& r) { st = r.stage; ws = r.wedSeen; aa = r.aaImported; });
+					check(st < kPartner && ws, std::format("ended: after \"forget everything\" not married again by itself (stage {}, wedding seen {})", st, ws));
+					check(aa == 2 || aa == 0, std::format("ended: \"forget everything\" reached the other mods (mark {}: 2 = just forgotten, 0 = out of their lover factions, open again)", aa));
+					with([&](RE::Actor* a, Rel& r) { if (!wasWed) a->AddToFaction(married, -1); r = saved; });
+				}
+				spdlog::info("TEST ===== Heartbound self-test end (ended) - {} failed =====", fails);
+				spdlog::default_logger()->flush();
+				running = false;
+				return;
+			}
+			if (withScene == 5) {   // (1.3.1) the race behind "E dead after a hug": the yes gives E back 0.6 s later, OStim starts the scene
+				// after 0.5 s (E still locked), Heartbound hears of it later still - and OStim locks E again at the scene's end
+				auto actOn = [] { bool on = false; Main([&] { auto cm = RE::ControlMap::GetSingleton(); on = cm && cm->IsActivateControlsEnabled(); }); return on; };
+				check(actOn(), "race: E free at the start");
+				Main([] { UI::BlockActivate(true); });
+				check(!actOn(), "race: the question locks E");
+				Sleep(1.0);
+				Main([] { UI::BlockActivate(false); });   // the yes
+				Sleep(0.5);
+				const bool atOStimStart = actOn();   // what OStim sees when it starts the scene
+				Sleep(0.4);
+				check(actOn(), std::string("race: E given back 0.6 s after the yes (OStim saw E ") + (atOStimStart ? "free" : "locked") + ")");
+				Sleep(0.3);
+				Main([] { UI::inScene = true; UI::SceneControls(true); });   // Heartbound hears of the scene (~1.2 s after the yes, as in the log)
+				Main([] { if (auto cm = RE::ControlMap::GetSingleton()) cm->ToggleControls(RE::ControlMap::UEFlag::kActivate, false, false); });   // OStim's scene
+				Sleep(3.0);
+				Main([] { UI::inScene = false; UI::SceneControls(false); });   // the end: OStim puts back "locked", what it saw at its start
+				Sleep(0.5);
+				check(!actOn(), "race: right after the scene E is locked (as OStim left it)");
+				Sleep(4.5);
+				check(actOn(), "race: E works again 5 s after the scene");
+				Main([] { if (auto cm = RE::ControlMap::GetSingleton(); cm && !cm->IsActivateControlsEnabled()) cm->ToggleControls(RE::ControlMap::UEFlag::kActivate, true, false); });
+				spdlog::info("TEST ===== Heartbound self-test end (race) - {} failed =====", fails);
+				spdlog::default_logger()->flush();
+				running = false;
+				return;
+			}
+			if (withScene == 4) {   // (1.3.1) Nexus/user: E dead after a hug someone asked for. She asks, we say yes, OStim hugs - E must work after
+				RE::Actor* who = nullptr;
+				Rel saveW;
+				Main([&] {
+					for (auto b : AI::NearbyActors(3000.0f)) {
+						Rel s; { std::scoped_lock l(Lock()); Rel& rb = GetRel(b); s = rb; rb.stage = std::max(rb.stage, static_cast<int>(kFriend)); rb.initAllowed = true; rb.lastInit = Now() - 3.0 / 24.0; }
+						if (AI::SkyrimNetAction(b, "hug", false)) { who = b; saveW = s; break; }
+						std::scoped_lock l(Lock()); GetRel(b) = s;
+					}
+					if (who) AI::SkyrimNetAction(who, "hug", true);
+				});
+				check(who != nullptr, std::string("hug question: someone free to ask") + (who ? std::string(" (") + Name(who) + ")" : ""));
+				auto actOn = [] { bool on = false; Main([&] { auto cm = RE::ControlMap::GetSingleton(); auto pc = RE::PlayerControls::GetSingleton();
+					on = cm && cm->IsActivateControlsEnabled() && !(pc && pc->activateHandler && pc->activateHandler->disabled); }); return on; };
+				if (who) {
+					double w = 0; while (!UI::PromptOpen() && w < 90) { Sleep(0.5); w += 0.5; }
+					check(UI::PromptOpen(), std::format("hug question asked after {:.0f} s", w));
+					if (UI::PromptOpen()) {
+						check(!actOn(), "E locked while the question is open");
+						Sleep(2.0);
+						UI::PadInput("a");
+						w = 0; while (!UI::inScene && w < 20) { Sleep(0.25); w += 0.25; }
+						check(UI::inScene, std::format("hug scene started {:.1f} s after yes", w));
+						w = 0; while (UI::inScene && w < 90) { Sleep(0.5); w += 0.5; }
+						check(!UI::inScene, std::format("hug scene ended after {:.0f} s", w));
+						Sleep(5.0);
+						check(actOn(), "E works 5 s after the hug (she lingers)");
+						Sleep(20.0);
+						check(actOn(), "E works 25 s after the hug (goodbye said)");
+					}
+					Main([&] { std::scoped_lock l(Lock()); GetRel(who) = saveW; });
+				}
+				spdlog::info("TEST ===== Heartbound self-test end (hug) - {} failed =====", fails);
+				spdlog::default_logger()->flush();
+				running = false;
+				return;
+			}
 			if (withScene == 3) {   // (1.2.9) limits on gains from other mods, with the nearest person (values put back afterwards)
 				Main([&] {
 					auto a = nearest ? RE::TESForm::LookupByID<RE::Actor>(nearest) : nullptr;

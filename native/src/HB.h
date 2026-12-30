@@ -235,6 +235,10 @@ namespace HB
 		// (1.3) the voice you picked for {him} on {his} page (hash of the voice folder, 0 = automatic by {his} voice type).
 		// 8 bytes, so it starts after the old saved size like the doubles above
 		std::uint64_t voicePick = 0;
+		// (1.3.1) a partnership that ends in Heartbound - however it ends - ends in the other mods too (see EndedHere).
+		// Two int32 = 8 bytes after voicePick: older saves stop before them and read 0
+		std::int32_t wasPartner = 0;        // seen as partner / engaged / married by the per-second pass
+		std::int32_t wedSeen = 0;           // Skyrim's own marriage (PlayerMarriedFaction) taken over once - never again by itself
 	};
 	static_assert(std::is_trivially_copyable_v<Rel>);
 
@@ -335,6 +339,8 @@ namespace HB
 	bool IsRomanceable(RE::Actor* a);        // adult humanoid NPC, alive, not the player
 	bool InterestAllowed(RE::Actor* a);      // settings + the NPC's own orientation
 	void AmorousForget(RE::Actor* a, Rel& r);   // (1.3) "forget everything": out of the other mods' lover factions too
+	void EndedHere(RE::Actor* a, Rel& r);       // (1.3.1) a partnership ended in Heartbound (any breakup): ends in the other mods too
+	void ForgetEverything(RE::Actor* a);        // (1.3.1) "Forget everything" on {his} page - the whole reset, here and in the other mods
 	bool AmorousLover(RE::Actor* a);   // lover in Amorous Adventures or OStim On Demand (optional mods)
 	bool OnDemandBreakup(RE::Actor* a, Rel& r);   // (1.2) broke up in OStim On Demand -> break up here too; true if so
 	bool AmorousImport(RE::Actor* a, Rel& r);   // (1.1) Amorous Adventures lover -> Heartbound partner, once; true if taken over
@@ -567,6 +573,7 @@ namespace HB
 		void FrameScene(RE::Actor* npc);
 		float FreeRoom(RE::Actor* npc);   // smallest free distance around the two of you (12 directions, knee and hip height), max 200
 		void EndSceneCamera();
+		void BlockActivate(bool block);   // (1.3.1) for the self-test
 		void SceneControls(bool started);   // (1.2.6) what our menu still held when a scene began comes back after it
 		void LangChanged();   // (1.2.7) language switched while playing: redraw an open menu
 		void CloseForInterruption(const char* why);   // (1.2.2) Skyrim dialogue / scene took over: our menu or question closes
@@ -588,6 +595,7 @@ namespace HB
 	namespace AI
 	{
 		void Start();
+		void ForgetRank(RE::Actor* a);   // (1.3.1) "forget everything": Skyrim's rank down from lover, so OStim On Demand lets go too
 		void SetInGame();   // (1.2.2) first save / new game loaded: the per-second pass may run
 		void Tick();   // main thread
 		extern std::atomic<bool> busy;
