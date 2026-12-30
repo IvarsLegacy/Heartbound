@@ -1,6 +1,8 @@
 // Herzensband - SKSE entry, Papyrus natives (script HB_Core), co-save, events, input
 #include "HB.h"
 #include <filesystem>
+#include <fstream>
+#include <thread>
 
 #include <spdlog/sinks/basic_file_sink.h>
 
@@ -577,6 +579,18 @@ namespace
 		UI::Init();
 		AI::SetInGame();
 		spdlog::info("Heartbound started ({})", why);
+		// (1.2.9) automated tests in a test copy without a console mod: Data/SKSE/Plugins/Herzensband/selftest.txt holds the mode
+		// (0..3); 25 s after the first load the self-test starts by itself. Without the file nothing happens.
+		{
+			std::error_code ec;
+			const std::filesystem::path f = "Data/SKSE/Plugins/Herzensband/selftest.txt";
+			if (std::filesystem::exists(f, ec)) {
+				int mode = 0;
+				std::ifstream(f) >> mode;
+				spdlog::info("self-test file found: mode {} in 25 s", mode);
+				std::thread([mode] { std::this_thread::sleep_for(std::chrono::seconds(25)); StartSelfTest(mode); }).detach();
+			}
+		}
 		// (1.2.6) Nexus: "I don't hear a single voice". Heartbound's own recordings are not where Skyrim reads them: say so once,
 		// on screen and in the log, instead of staying silent (the lines are then shown as text only)
 		if (Cfg("voice")) {

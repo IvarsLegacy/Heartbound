@@ -1773,8 +1773,8 @@ namespace HB
 			// (1.2.7) Post-Scene Aftercare: {he} stayed with you through the bath afterwards
 			// (1.2.9) the closeness counts once a day per person - a bath after every scene is no shortcut
 			static std::unordered_map<RE::FormID, double> lastBath;
-			double& lb = lastBath[a->GetFormID()];
-			if (now - lb >= 1.0) { lb = now; Gain(r.aff, 2); Gain(r.trust, 3); BondCare(a, r, 3); }
+			auto [it, first] = lastBath.try_emplace(a->GetFormID(), now);   // the first bath always counts (also on the first day of a new game)
+			if (first || now - it->second >= 1.0) { it->second = now; Gain(r.aff, 2); Gain(r.trust, 3); BondCare(a, r, 3); }
 			r.together += 0.25f; SendEvent("HB_Milestone", "bath", 0.0f, a);
 			Face(a, "happy", 5);
 		}

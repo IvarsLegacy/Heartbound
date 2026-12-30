@@ -42,6 +42,8 @@ namespace HB
 
 	void StartSelfTest(int withScene)
 	{
+		spdlog::info("TEST self-test requested ({})", withScene);
+		spdlog::default_logger()->flush_on(spdlog::level::info);   // (1.2.9) a test writes every line at once
 		if (running.exchange(true)) return;
 		std::thread([withScene] {
 			int fails = 0;
@@ -102,12 +104,19 @@ namespace HB
 					Rel saved;
 					{ std::scoped_lock l(Lock()); Rel& r = GetRel(a); saved = r; r.stage = std::max(r.stage, static_cast<int>(kFriend)); r.initAllowed = true; r.aff = 40; r.trust = 40; r.desire = 40; }
 					auto aff = [&] { std::scoped_lock l(Lock()); return GetRel(a).aff; };
-					// SkyrimNet: asked just now -> no; three game hours ago -> yes
-					{ std::scoped_lock l(Lock()); GetRel(a).lastInit = Now(); }
-					check(!AI::SkyrimNetAction(a, "hug", false), "limits: SkyrimNet refuses right after a request");
-					{ std::scoped_lock l(Lock()); GetRel(a).lastInit = Now() - 3.0 / 24.0; }
-					const bool later = AI::SkyrimNetAction(a, "hug", false);
-					check(later, std::string("limits: SkyrimNet allows it three game hours later") + (later ? "" : " (see 'skyrimnet:' line for the reason)"));
+					// SkyrimNet: someone free to ask (not behind a counter or sitting) - three game hours ago -> yes, just now -> no
+					RE::Actor* sn = nullptr;
+					for (auto b : AI::NearbyActors(3000.0f)) {
+						Rel saveB; { std::scoped_lock l(Lock()); Rel& rb = GetRel(b); saveB = rb; rb.stage = std::max(rb.stage, static_cast<int>(kFriend)); rb.initAllowed = true; rb.lastInit = Now() - 3.0 / 24.0; }
+						if (AI::SkyrimNetAction(b, "hug", false)) { sn = b; break; }
+						std::scoped_lock l(Lock()); GetRel(b) = saveB;
+					}
+					check(sn != nullptr, std::string("limits: SkyrimNet allows it three game hours later") + (sn ? std::string(" (") + Name(sn) + ")" : " - nobody free nearby, see the 'skyrimnet:' lines"));
+					if (sn) {
+						{ std::scoped_lock l(Lock()); GetRel(sn).lastInit = Now(); }
+						check(!AI::SkyrimNetAction(sn, "hug", false), "limits: SkyrimNet refuses right after a request");
+						{ std::scoped_lock l(Lock()); GetRel(sn).lastInit = Now() - 3.0 / 24.0; }
+					}
 					// Aftercare bath: the first counts, the second the same day does not
 					float a0 = aff(); SceneEnded(a, "bath"); float a1 = aff(); SceneEnded(a, "bath"); float a2 = aff();
 					check(a1 > a0 && a2 == a1, std::format("limits: bath {:.1f} -> {:.1f} -> {:.1f} (only the first counts)", a0, a1, a2));
@@ -118,7 +127,14 @@ namespace HB
 					check(up == 3, "limits: Awwww kisses " + ks + "(3 count, the 4th not)");
 					{ std::scoped_lock l(Lock()); GetRel(a) = saved; }
 				});
+				// (1.2.9) the hearts over {his} head (compliment, flirt): pictures before, while and after show whether anything stays on screen
+				for (auto k : { "hearts", "heart", "hearts", "broken" }) {
+					Main([&] { if (auto a = nearest ? RE::TESForm::LookupByID<RE::Actor>(nearest) : nullptr) UI::EmoteSym(a, k); });
+					Sleep(0.9);
+				}
+				spdlog::info("TEST hearts sent");
 				spdlog::info("TEST ===== Heartbound self-test end (limits) - {} failed =====", fails);
+				spdlog::default_logger()->flush();   // info lines are buffered: the results must be on disk even if the game is closed right after
 				running = false;
 				return;
 			}
