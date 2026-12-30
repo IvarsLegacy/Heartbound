@@ -232,6 +232,9 @@ namespace HB
 		std::uint8_t babyWho = 0;           // 1 = {he} carries it, 2 = you carry it
 		std::uint8_t babyNews = 0;          // {his} words about it still to come (see BabyPool)
 		std::uint8_t children = 0;          // children you have together
+		// (1.3) the voice you picked for {him} on {his} page (hash of the voice folder, 0 = automatic by {his} voice type).
+		// 8 bytes, so it starts after the old saved size like the doubles above
+		std::uint64_t voicePick = 0;
 	};
 	static_assert(std::is_trivially_copyable_v<Rel>);
 
@@ -460,6 +463,11 @@ namespace HB
 	std::string DateSpotName(RE::TESObjectREFR* spot);
 	const char* VoicePackByType(RE::FormID voiceType);        // a pack that lists this voice type
 	const char* VoicePackFallback(bool female, int pers);     // a pack for this sex (and personality)
+	struct VoiceChoice { const char* folder; std::string name; };
+	std::vector<VoiceChoice> VoiceChoices(bool female);       // (1.3) every installed Heartbound voice for this sex, for the pick on a person's page
+	std::uint32_t VoiceHash(const char* folder);
+	const char* VoiceFolderOf(RE::Actor* a);                  // the voice Heartbound uses for {him} now (picked or automatic)
+	const char* AutoVoiceFolder(RE::Actor* a);                // the automatic one, by {his} voice type
 	const char* CatName(int cat);
 	std::string MoodText(RE::Actor* a, const Rel& r);
 	std::string MoodKey(const Rel& r);

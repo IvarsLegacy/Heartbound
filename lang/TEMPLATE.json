@@ -1641,5 +1641,12 @@
  "Select": "Select",
  "Value": "Value",
  "Choose": "Choose",
- "Back": "Back"
+ "Back": "Back",
+ "Voice: {0}": "Voice: {0}",
+ "Automatic ({0})": "Automatic ({0})",
+ "Even-toned": "Even-toned",
+ "Sultry": "Sultry",
+ "Young and eager": "Young and eager",
+ "silent": "silent",
+ "A changes it - you hear {him} at once. Automatic picks a voice by {his} voice in Skyrim. More voices come with the Heartbound Voices packs.": "A changes it - you hear {him} at once. Automatic picks a voice by {his} voice in Skyrim. More voices come with the Heartbound Voices packs."
 }

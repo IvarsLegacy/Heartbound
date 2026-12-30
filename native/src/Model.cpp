@@ -1289,7 +1289,7 @@ namespace HB
 		}
 
 		// vanilla voice type -> one of Heartbound's voices (similar character); none = stays silent
-		const char* VoiceFolder(RE::Actor* a)
+		const char* AutoFolder(RE::Actor* a)
 		{
 			auto npc = a ? a->GetActorBase() : nullptr;
 			auto vt = npc ? npc->GetVoiceType() : nullptr;
@@ -1314,6 +1314,21 @@ namespace HB
 			}
 		}
 	}
+
+	const char* AutoVoiceFolder(RE::Actor* a) { return AutoFolder(a); }
+
+	// (1.3) the voice picked on {his} page wins, as long as that voice is still installed
+	const char* VoiceFolderOf(RE::Actor* a)
+	{
+		auto npc = a ? a->GetActorBase() : nullptr;
+		if (!npc) return nullptr;
+		if (const Rel* r = FindRel(a->GetFormID()); r && r->voicePick)
+			for (const bool female : { true, false })
+				for (auto& c : VoiceChoices(female))
+					if (VoiceHash(c.folder) == static_cast<std::uint32_t>(r->voicePick)) return c.folder;
+		return AutoFolder(a);
+	}
+	namespace { const char* VoiceFolder(RE::Actor* a) { return VoiceFolderOf(a); } }
 
 	std::string StripTags(const std::string& s)
 	{

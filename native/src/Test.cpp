@@ -125,6 +125,26 @@ namespace HB
 					float prev = aff(); int up = 0;
 					for (int i = 0; i < 4; ++i) { AwwwTestTouch(a, "kiss"); const float v = aff(); if (v > prev) ++up; ks += std::format("{:.1f} ", v); prev = v; }
 					check(up == 3, "limits: Awwww kisses " + ks + "(3 count, the 4th not)");
+					// (1.3) the voice picked on {his} page: every installed voice in turn, each one used and heard; automatic again at the end
+					{
+						const auto npc = a->GetActorBase();
+						const auto list = VoiceChoices(npc && npc->GetSex() == RE::SEX::kFemale);
+						const char* autoF = AutoVoiceFolder(a);
+						int good = 0;
+						std::string seen;
+						for (auto& c : list) {
+							{ std::scoped_lock l(Lock()); GetRel(a).voicePick = VoiceHash(c.folder); }
+							const char* f = VoiceFolderOf(a);
+							const bool same = f && std::strcmp(f, c.folder) == 0;
+							const float secs = same ? Speak(a, "How thoughtful of you.") : 0.0f;
+							if (same && secs > 0.0f) ++good;
+							seen += std::format("{}={} ", c.name, same ? (secs > 0.0f ? "ok" : "no recording") : "not used");
+						}
+						check(!list.empty() && good == static_cast<int>(list.size()), std::format("voice pick: {} of {} voices used and heard ({})", good, list.size(), seen));
+						{ std::scoped_lock l(Lock()); GetRel(a).voicePick = 0; }
+						const char* back = VoiceFolderOf(a);
+						check(back == autoF || (back && autoF && std::strcmp(back, autoF) == 0), std::format("voice pick: automatic again ({})", autoF ? autoF : "silent"));
+					}
 					{ std::scoped_lock l(Lock()); GetRel(a) = saved; }
 				});
 				// (1.2.9) the hearts over {his} head (compliment, flirt): pictures before, while and after show whether anything stays on screen

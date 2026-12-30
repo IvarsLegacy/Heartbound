@@ -606,6 +606,34 @@ namespace HB
 		if (pers == kCommanding || pers == kDomineering) return VoicePackFallback(female, kProud);   // (1.1) packs made for 1.0 know no "commanding": the proud voice fits
 		return any ? any->folder.c_str() : nullptr;
 	}
+	std::uint32_t VoiceHash(const char* folder)
+	{
+		std::uint32_t h = 0x811C9DC5u;
+		for (const char* c = folder; c && *c; ++c) h = (h ^ static_cast<unsigned char>(*c)) * 0x01000193u;
+		return h;
+	}
+
+	// (1.3) Nexus wish: pick the voice per person (a priestess who sounds like a Nord, not like the voice her type maps to).
+	// Heartbound's own three voices plus every installed voice pack for this sex - only folders that are really there
+	std::vector<VoiceChoice> VoiceChoices(bool female)
+	{
+		std::vector<VoiceChoice> out;
+		std::error_code ec;
+		auto have = [&](const char* f) { return std::filesystem::exists(std::filesystem::path("Data/Sound/Voice/Heartbound") / f, ec); };
+		if (female)
+			for (auto [f, n] : { std::pair{ "femaleeventoned", "Even-toned" }, std::pair{ "femalesultry", "Sultry" }, std::pair{ "femaleyoungeager", "Young and eager" } })
+				if (have(f)) out.push_back({ f, Tr(n) });
+		for (auto& v : g_voices) {
+			if (v.sex != -1 && v.sex != (female ? 1 : 0)) continue;
+			if (std::ranges::any_of(out, [&](const VoiceChoice& c) { return v.folder == c.folder; })) continue;
+			std::string n = v.name.empty() ? v.folder : v.name;
+			for (const char* cut : { "Heartbound - ", "Female ", "Male " })
+				if (n.starts_with(cut)) n = n.substr(std::strlen(cut));
+			out.push_back({ v.folder.c_str(), n });
+		}
+		return out;
+	}
+
 	bool WorkHours(const Workplace& w, float hour)
 	{
 		return w.from <= w.to ? (hour >= w.from && hour < w.to) : (hour >= w.from || hour < w.to);

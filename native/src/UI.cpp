@@ -287,6 +287,18 @@ namespace HB::UI
 					(natural ? Fill("By nature ({he} leads)", a) : Tr("By nature"));
 				items.push_back({ "action", "tog:lead", Tf("Who takes the lead: {0}", { cur }), Fill("A changes it. Leading means {he} makes the first move, asks you out, proposes - and leads in intimate scenes.", a) });
 			}
+			{   // (1.3) Heartbound's voice for {him}: automatic by {his} voice type, or one you pick (you hear a sample at once)
+				const auto npc = a->GetActorBase();
+				const auto list = VoiceChoices(npc && npc->GetSex() == RE::SEX::kFemale);
+				if (!list.empty()) {
+					auto nameOf = [&](const char* f) -> std::string {
+						for (auto& c : list) if (f && std::strcmp(c.folder, f) == 0) return c.name;
+						return f ? std::string(f) : Tr("silent");
+					};
+					const std::string cur = r.voicePick ? nameOf(VoiceFolderOf(a)) : Tf("Automatic ({0})", { nameOf(AutoVoiceFolder(a)) });
+					items.push_back({ "action", "tog:voice", Tf("Voice: {0}", { cur }), Fill("A changes it - you hear {him} at once. Automatic picks a voice by {his} voice in Skyrim. More voices come with the Heartbound Voices packs.", a) });
+				}
+			}
 			items.push_back({ "danger", "confirm:reset", "Forget everything with this person", "Resets all values." });
 			return card.str();
 		}
@@ -756,6 +768,15 @@ namespace HB::UI
 					if (c == "tog:init") r.initAllowed = !r.initAllowed;
 					if (c == "tog:initsex") r.initSexAllowed = !r.initSexAllowed;
 					if (c == "tog:lead") r.leadOverride = r.leadOverride == -1 ? 1 : r.leadOverride == 1 ? 0 : -1;
+					if (c == "tog:voice") {   // automatic -> each voice in turn -> automatic
+						const auto npc = a->GetActorBase();
+						const auto list = VoiceChoices(npc && npc->GetSex() == RE::SEX::kFemale);
+						size_t i = 0;
+						if (r.voicePick) { while (i < list.size() && VoiceHash(list[i].folder) != static_cast<std::uint32_t>(r.voicePick)) ++i; ++i; }
+						r.voicePick = i < list.size() ? VoiceHash(list[i].folder) : 0;
+						spdlog::info("voice: {} now {}", Name(a), r.voicePick ? list[i].folder : "automatic");
+						Speak(a, "How thoughtful of you.");   // a sample, recorded in every voice
+					}
 					Render();
 					return;
 				}
@@ -768,7 +789,9 @@ namespace HB::UI
 				}
 				if (c == "do:reset" && a) {
 					Rel& r = GetRel(a);
+					const auto voice = r.voicePick;   // (1.3) the voice you picked is not part of the relationship - it stays
 					r = Rel{};
+					r.voicePick = voice;
 					r.firstMet = Now();
 					r.lastDecay = Today();
 					Toast(Fill("You and {n} – back to the very beginning.", a), 0);
