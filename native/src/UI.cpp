@@ -790,8 +790,13 @@ namespace HB::UI
 				if (c == "do:reset" && a) {
 					Rel& r = GetRel(a);
 					const auto voice = r.voicePick;   // (1.3) the voice you picked is not part of the relationship - it stays
+					const auto awwwRank = r.awwwRank; // (1.3) what Heartbound set in Awww's faction - so it is taken back now, not left at "lover"
 					r = Rel{};
 					r.voicePick = voice;
+					r.awwwRank = awwwRank;
+					// (1.3) user report: after "forget everything" OStim On Demand / Amorous Adventures still list {him} as your lover,
+					// and Heartbound took {him} over again a second later as your partner. A fresh start means: not again from there
+					if (AmorousLover(a)) r.aaImported = 1;
 					r.firstMet = Now();
 					r.lastDecay = Today();
 					Toast(Fill("You and {n} – back to the very beginning.", a), 0);
