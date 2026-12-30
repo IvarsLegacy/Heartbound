@@ -87,15 +87,21 @@ namespace HB
 					if (!r) return;   // someone Heartbound does not know yet: Awww alone
 					const double now = Now();
 					r->lastSeen = now;
-					if (kiss) { Up(r->aff, 1.5f); Up(r->desire, touch == "french" ? 5.0f : 3.0f); r->kisses++; r->lastKiss = now; report = true; }
-					else if (hug) { Up(r->aff, 1.5f); Up(r->trust, 1.0f); r->hugs++; r->lastHug = now; }
-					else if (touch == "caress" || touch == "chin" || touch == "thigh") { Up(r->aff, 1.0f); Up(r->desire, 1.5f); }
+					// (1.2.9) Nexus: relationships grew too fast - many short Awww scenes counted again and again.
+					// Each kind of touch now raises the values at most three times a game day per person.
+					static std::unordered_map<std::string, std::pair<int, int>> today;   // person+kind -> (game day, count)
+					auto& [day, cnt] = today[std::format("{:08X}", a->GetFormID()) + (kiss ? "k" : hug ? "h" : touch)];
+					if (day != static_cast<int>(now)) { day = static_cast<int>(now); cnt = 0; }
+					const float g = ++cnt > 3 ? 0.0f : 1.0f;   // 0: still a kiss or a hug, but it no longer raises anything today
+					if (kiss) { Up(r->aff, 1.5f * g); Up(r->desire, (touch == "french" ? 5.0f : 3.0f) * g); r->kisses++; r->lastKiss = now; report = true; }
+					else if (hug) { Up(r->aff, 1.5f * g); Up(r->trust, 1.0f * g); r->hugs++; r->lastHug = now; }
+					else if (touch == "caress" || touch == "chin" || touch == "thigh") { Up(r->aff, 1.0f * g); Up(r->desire, 1.5f * g); }
 					else if (touch == "poke" || touch == "pinch" || touch == "flick" || touch == "boop") {
 						const int p = GetTraits(a).pers;
-						if (p == kPlayful || p == kBold || p == kPassionate) Up(r->aff, 0.8f);
+						if (p == kPlayful || p == kBold || p == kPassionate) Up(r->aff, 0.8f * g);
 						else if (p == kProud || p == kDomineering || p == kAloof) r->aff = C(r->aff - 0.8f);
-					} else Up(r->aff, 0.5f);   // pat, ears, feet up: a little closeness
-					spdlog::info("awww: {} - {} (affection {:.0f}, desire {:.0f})", Name(a), touch, r->aff, r->desire);
+					} else Up(r->aff, 0.5f * g);   // pat, ears, feet up: a little closeness
+					spdlog::info("awww: {} - {} (affection {:.0f}, desire {:.0f}{})", Name(a), touch, r->aff, r->desire, g > 0.0f ? "" : ", counted enough today");
 					UpdateStage(a, *r);
 				}
 				if (report) ReportIntimacy(a, 1);   // partners nearby see it like Heartbound's own kiss
@@ -140,6 +146,8 @@ namespace HB
 	}
 
 	// from the per-second pass (main thread, Heartbound's lock held)
+	void AwwwTestTouch(RE::Actor* a, const char* touch) { if (a) decltype(g_sink)::Touch(a, touch, 1); }
+
 	void AwwwSync()
 	{
 		if (!g_fac) return;

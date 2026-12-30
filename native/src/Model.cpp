@@ -1771,7 +1771,10 @@ namespace HB
 			Face(a, "happy", 6);
 		} else if (kind == "bath") {
 			// (1.2.7) Post-Scene Aftercare: {he} stayed with you through the bath afterwards
-			Gain(r.aff, 2); Gain(r.trust, 3); BondCare(a, r, 3);
+			// (1.2.9) the closeness counts once a day per person - a bath after every scene is no shortcut
+			static std::unordered_map<RE::FormID, double> lastBath;
+			double& lb = lastBath[a->GetFormID()];
+			if (now - lb >= 1.0) { lb = now; Gain(r.aff, 2); Gain(r.trust, 3); BondCare(a, r, 3); }
 			r.together += 0.25f; SendEvent("HB_Milestone", "bath", 0.0f, a);
 			Face(a, "happy", 5);
 		}

@@ -109,6 +109,9 @@ namespace HB::AI
 		if (!ActorFree(a)) return no("busy (scene, sitting, combat, dialogue)");
 		if (!PlayerFree(false)) return no("player not free");
 		if (auto it = realCooldown.find(a->GetFormID()); it != realCooldown.end() && it->second > RealNow()) return no("asked a moment ago");
+		// (1.2.9) Nexus: with SkyrimNet relationships grew too fast - the AI asked every few real minutes. Now no more
+		// often than {he} would come to you on {his} own (at least two game hours since {his} last request)
+		if (Now() - r->lastInit < 2.0 / 24.0) return no("asked you less than two game hours ago");
 		const bool interested = InterestAllowed(a);
 		bool ok = false;
 		if (act == "hug") ok = r->stage >= kFriend;

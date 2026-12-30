@@ -409,6 +409,7 @@ namespace HB
 	void AwwwInit();     // (1.2.4) at kDataLoaded: Awww.esp there? then its touches count
 	void AwwwSync();     // (1.2.4) per-second pass: Heartbound's people get their rank in Awww, the hurt say no
 	void AwwwReset();
+	void AwwwTestTouch(RE::Actor* a, const char* touch);   // (1.2.9) self-test: a touch as if Awww had sent it
 	bool AwwwSceneActive();
 	// (1.2.7) OSL Aroused, OStim Afterglow & Desires, Post-Scene Aftercare (Compat.cpp)
 	void CompatInit();
