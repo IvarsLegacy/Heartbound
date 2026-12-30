@@ -375,7 +375,18 @@ namespace HB
 	// Amorous Adventures and OStim On Demand (optional, no requirement): they put the people you became lovers with into
 	// their own lover factions. Heartbound takes them over once as your partner. Read from the plugin by its local form IDs; if Amorous
 	// Adventures is not installed the lookups find nothing and this does nothing.
+	namespace { const std::vector<RE::TESFaction*>& LoverFactions(); }
+
 	bool AmorousLover(RE::Actor* a)
+	{
+		if (!a) return false;
+		for (auto f : LoverFactions())
+			if (a->IsInFaction(f)) return true;
+		return false;
+	}
+
+	namespace {
+	const std::vector<RE::TESFaction*>& LoverFactions()
 	{
 		static const std::vector<RE::TESFaction*> facs = [] {
 			std::vector<RE::TESFaction*> v;
@@ -393,15 +404,31 @@ namespace HB
 			}
 			return v;
 		}();
-		if (!a) return false;
-		for (auto f : facs)
-			if (a->IsInFaction(f)) return true;
-		return false;
+		return facs;
+	}
+	}
+
+	// (1.3) user: "forget everything" has to work in the other mods too, or they no longer agree. So {he} leaves their lover
+	// factions (Amorous Adventures, OStim On Demand) and - as On Demand's own reset does - joins its "second chance".
+	// Skyrim's relationship rank follows Heartbound's stage by itself (back to 0). Become lovers there again later and
+	// Heartbound takes it over as before (aaImported 2 = forgotten: cleared once {he} is out of the lover factions).
+	void AmorousForget(RE::Actor* a, Rel& r)
+	{
+		if (!a) return;
+		bool was = false;
+		for (auto f : LoverFactions())
+			if (a->IsInFaction(f)) { a->AddToFaction(f, -1); was = true; }   // -1 = not a member
+		if (was)
+			if (auto dh = RE::TESDataHandler::GetSingleton())
+				if (auto second = dh->LookupForm<RE::TESFaction>(0x8F54A3, "OOD.esp")) a->AddToFaction(second, 0);   // OODSecondChance
+		r.aaImported = 2;
+		spdlog::info("forget: {} - {}", Name(a), was ? "out of the lover factions of Amorous Adventures / OStim On Demand" : "no lover there");
 	}
 
 	bool AmorousImport(RE::Actor* a, Rel& r)
 	{
 		// once only: if you later break up in Heartbound, Amorous Adventures still lists her - that must not undo it
+		if (r.aaImported == 2 && !AmorousLover(a)) r.aaImported = 0;   // (1.3) forgotten and out of their lover factions: open again
 		if (r.aaImported || r.stage >= kPartner || r.movedOn || !AmorousLover(a)) return false;
 		r.aaImported = 1;
 		r.stage = kPartner;

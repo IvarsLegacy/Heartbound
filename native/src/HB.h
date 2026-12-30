@@ -334,6 +334,7 @@ namespace HB
 	std::string Name(RE::Actor* a);
 	bool IsRomanceable(RE::Actor* a);        // adult humanoid NPC, alive, not the player
 	bool InterestAllowed(RE::Actor* a);      // settings + the NPC's own orientation
+	void AmorousForget(RE::Actor* a, Rel& r);   // (1.3) "forget everything": out of the other mods' lover factions too
 	bool AmorousLover(RE::Actor* a);   // lover in Amorous Adventures or OStim On Demand (optional mods)
 	bool OnDemandBreakup(RE::Actor* a, Rel& r);   // (1.2) broke up in OStim On Demand -> break up here too; true if so
 	bool AmorousImport(RE::Actor* a, Rel& r);   // (1.1) Amorous Adventures lover -> Heartbound partner, once; true if taken over
