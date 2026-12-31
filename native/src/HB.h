@@ -560,6 +560,7 @@ namespace HB
 		void Init();
 		void ShowHudEarly();   // (1.2.7) a save loaded: the subtitle layer is shown before anyone speaks
 		bool Ready();
+		std::string CamTest(RE::Actor* a, int step);   // (1.4) self-test: zoom after the dialogue camera
 		void OpenMain();
 		void OpenPerson(RE::Actor* a);
 		void OpenTalk(RE::Actor* a);

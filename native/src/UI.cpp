@@ -600,6 +600,7 @@ namespace HB::UI
 			bool hudWasShown = true;
 			bool pending = false;   // (1.2.6) the restore waits for a game menu (inventory, map ...) to close
 		} dcam;
+		bool g_camLegacy = false;   // self-test only: the old one-time zoom restore, to compare
 
 		// (1.2.6) a game menu is open (inventory, map, magic, journal ...): no camera changes, no questions in it
 		bool GameMenuOpen()
@@ -630,7 +631,10 @@ namespace HB::UI
 			if (!cam->IsInThirdPerson() && !cam->IsInFirstPerson()) return;   // free camera, scene camera: leave it alone
 			// like Skyrim's own conversation: through your eyes, her face and shoulders filling the view, you out of the picture
 			dcam.third = cam->IsInThirdPerson();
-			if (auto t = ThirdState(cam)) dcam.zoom = t->targetZoomOffset;
+			if (auto t = ThirdState(cam)) {
+				dcam.zoom = t->targetZoomOffset;
+				if (!g_camLegacy) t->savedZoomOffset = t->targetZoomOffset;   // (1.4) what Skyrim itself goes back to
+			}
 			if (dcam.third) cam->ForceFirstPerson();
 			dcam.fov = cam->GetRuntimeData2().worldFOV;
 			cam->GetRuntimeData2().worldFOV = std::max(42.0f, dcam.fov - 20.0f);
@@ -661,7 +665,22 @@ namespace HB::UI
 			// (1.2.6) Nexus freeze: our camera went back to third person while the inventory had just opened. Inside a game
 			// menu the camera stays as it is; it goes back the moment the menu closes (GameMenuClosed)
 			if (GameMenuOpen()) {
-				if (!dcam.pending) spdlog::info("dialogue camera: a game menu is open - back when it closes");
+				if (!dcam.pending) {
+					spdlog::info("dialogue camera: a game menu is open - back when it closes");
+					// (1.4) not only on Skyrim's "menu closed": a pause that came from a web menu (ours, another mod's) ends without
+					// one, and the camera stayed in first person, narrow, "zoomed in". It looks for itself as well.
+					static std::atomic<int> watch{ 0 };
+					const int my = ++watch;
+					std::thread([my] {
+						for (int i = 0; i < 2000 && watch == my; ++i) {
+							std::this_thread::sleep_for(std::chrono::milliseconds(300));
+							SKSE::GetTaskInterface()->AddUITask([my] {
+								if (watch != my || !dcam.pending) { if (watch == my) ++watch; return; }
+								if (!GameMenuOpen()) { spdlog::info("dialogue camera back - the pause is over"); DialogCamEnd(); }
+							});
+						}
+					}).detach();
+				}
 				dcam.pending = true;
 				return;
 			}
@@ -673,9 +692,26 @@ namespace HB::UI
 			if (dcam.third) {
 				cam->ForceThirdPerson();
 				const float z = dcam.zoom;
-				SKSE::GetTaskInterface()->AddTask([z] {   // back over your shoulder, at your own zoom
-					if (auto t = ThirdState(RE::PlayerCamera::GetSingleton())) { t->targetZoomOffset = z; t->currentZoomOffset = z; }
-				});
+				if (g_camLegacy) {
+					SKSE::GetTaskInterface()->AddTask([z] {
+						if (auto t = ThirdState(RE::PlayerCamera::GetSingleton())) { t->targetZoomOffset = z; t->currentZoomOffset = z; }
+					});
+				} else {
+					// back over your shoulder, at your own zoom. (1.4) Nexus: "hold E for the menu, leave it - the camera is zoomed
+					// in". Skyrim's own way back from first person sets the zoom a moment later from its saved value, over the one
+					// write that was here. Now the saved value is yours as well, and the zoom is set again for a moment.
+					auto put = [z] {
+						if (dcam.active) return;   // the menu opened again in the meantime
+						if (auto t = ThirdState(RE::PlayerCamera::GetSingleton())) { t->targetZoomOffset = z; t->currentZoomOffset = z; t->savedZoomOffset = z; }
+					};
+					SKSE::GetTaskInterface()->AddTask(put);
+					std::thread([put] {
+						for (int i = 0; i < 12; ++i) {
+							std::this_thread::sleep_for(std::chrono::milliseconds(60));
+							SKSE::GetTaskInterface()->AddTask(put);
+						}
+					}).detach();
+				}
 			}
 			spdlog::info("dialogue camera off");
 		}
@@ -1051,6 +1087,27 @@ namespace HB::UI
 		auto json = Build();
 		page = oldPage; person = oldPerson;
 		return json;
+	}
+	// (1.4) self-test of the camera zoom after our menu: 0 third person, 1 zoom 0.6, 2 open (dialogue camera), 3 close, 4 read, 5/6 legacy off/on
+	std::string CamTest(RE::Actor* a, int step)
+	{
+		auto cam = RE::PlayerCamera::GetSingleton();
+		switch (step) {
+		case 0: if (cam) cam->ForceThirdPerson(); return "";
+		case 1: if (auto t = ThirdState(cam)) { t->targetZoomOffset = t->currentZoomOffset = 0.6f; t->savedZoomOffset = 0.1f; } return "";
+		case 7: if (a) OpenTalk(a); return "";
+		case 8: CloseMenu(); return "";
+		case 9: if (auto ui = RE::UI::GetSingleton()) ++ui->numPausesGame; return "";   // a pause without a Skyrim menu (as a web menu makes)
+		case 10: if (auto ui = RE::UI::GetSingleton(); ui && ui->numPausesGame) --ui->numPausesGame; return "";
+		case 2: if (a) DialogCamStart(a); return dcam.active ? "on" : "off";
+		case 3: DialogCamEnd(); return "";
+		case 5: g_camLegacy = false; return "";
+		case 6: g_camLegacy = true; return "";
+		default: break;
+		}
+		auto t = ThirdState(cam);
+		const float fov = cam ? cam->GetRuntimeData2().worldFOV : 0.0f;
+		return t ? std::format("{:.2f} {:.2f} {:.2f} fov {:.0f}", t->targetZoomOffset, t->currentZoomOffset, t->savedZoomOffset, fov) : std::format("not third, fov {:.0f}", fov);
 	}
 	std::string ViewState()
 	{

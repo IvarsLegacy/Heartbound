@@ -169,6 +169,47 @@ namespace HB
 				running = false;
 				return;
 			}
+			if (withScene == 9) {   // (1.4) Nexus: third person, hold E for the menu, leave it - the camera was zoomed in
+				const RE::FormID who = nearest;
+				check(who != 0, "zoom: someone nearby");
+				for (int legacy : { 1, 0 }) {
+					std::string z0, z1, z2, on;
+					Main([&] { UI::CamTest(nullptr, legacy ? 6 : 5); UI::CamTest(nullptr, 0); });
+					Sleep(2.0);
+					Main([&] { UI::CamTest(nullptr, 1); });
+					Sleep(1.5);
+					Main([&] { z0 = UI::CamTest(nullptr, 4); UI::CamTest(RE::TESForm::LookupByID<RE::Actor>(who), 7); });   // the real menu, as with E held
+					Sleep(3.0);
+					Main([&] { on = UI::CamTest(nullptr, 4); UI::CamTest(nullptr, 8); });   // and closed as the player closes it
+					Sleep(0.3);
+					Main([&] { z1 = UI::CamTest(nullptr, 4); });
+					Sleep(3.0);
+					Main([&] { z2 = UI::CamTest(nullptr, 4); });
+					spdlog::info("TEST zoom {}: before {} | camera {} | 0.3 s after {} | 3 s after {}", legacy ? "OLD" : "NEW", z0, on, z1, z2);
+					if (!legacy) check(on.starts_with("not third") && z0.starts_with("0.60") && z2.starts_with("0.60 0.60") && z2.ends_with("fov " + z0.substr(z0.size() - 2)), "zoom: back at your own zoom and view after the menu (" + z2 + ")");
+				}
+				{   // the menu closes while the game is paused by something that is no Skyrim menu - then the pause ends
+					std::string z0, z1, z2;
+					Main([&] { UI::CamTest(nullptr, 5); UI::CamTest(nullptr, 0); });
+					Sleep(2.0);
+					Main([&] { UI::CamTest(nullptr, 1); });
+					Sleep(1.5);
+					Main([&] { z0 = UI::CamTest(nullptr, 4); UI::CamTest(RE::TESForm::LookupByID<RE::Actor>(who), 7); });
+					Sleep(3.0);
+					Main([&] { UI::CamTest(nullptr, 9); UI::CamTest(nullptr, 8); });
+					Sleep(1.5);
+					Main([&] { z1 = UI::CamTest(nullptr, 4); UI::CamTest(nullptr, 10); });
+					Sleep(2.0);
+					Main([&] { z2 = UI::CamTest(nullptr, 4); });
+					spdlog::info("TEST zoom PAUSED: before {} | closed in the pause {} | pause over {}", z0, z1, z2);
+					check(z2.starts_with("0.60 0.60") && z2.ends_with("fov " + z0.substr(z0.size() - 2)), "zoom: back after a pause without a Skyrim menu (" + z2 + ")");
+				}
+				Main([&] { UI::CamTest(nullptr, 5); });
+				spdlog::info("TEST ===== Heartbound self-test end (zoom) - {} failed =====", fails);
+				spdlog::default_logger()->flush();
+				running = false;
+				return;
+			}
 			if (withScene == 8) {   // (1.4) Nexus: the notes covered the compass - every position once, a picture is taken of each
 				int old = 0;
 				Main([&] { old = Cfg("toastPos"); });
