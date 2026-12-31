@@ -109,6 +109,8 @@ namespace HB
 			{ "initFreq", "Initiative", "Frequency", "How often someone approaches you.", 2, 1, 4, 1, { "Rarely", "Normal", "Often", "Very often" } },
 			{ "initMinStage", "Initiative", "Initiative from", "The stage at which people take the initiative.", 3, 2, 4, 1, { "Friend", "Smitten", "Partner" } },
 			{ "initSex", "Initiative", "Suggest intimacy too", "Partners may try to seduce you.", 1, 0, 1, 1, {} },
+			{ "banter", "Initiative", "Banter", "Partners talk to you on their own now and then - on the road, at home, in town, after a fight. Two of your partners close together talk to each other too.", 2, 0, 3, 1,
+				{ "Off", "Rarely", "Normal", "Often" } },
 			{ "initGifts", "Initiative", "Gifts from partners", "Partners sometimes surprise you with little presents.", 1, 0, 1, 1, {} },
 			{ "blockMounted", "Initiative", "Not on horseback", "No advances while you are riding.", 1, 0, 1, 1, {} },
 			{ "blockWeapon", "Initiative", "Not with weapons drawn", "No advances while a weapon or magic is drawn.", 1, 0, 1, 1, {} },
@@ -148,6 +150,9 @@ namespace HB
 			{ "drunk", "Drinking", "Drinking & drunkenness", "Heartbound's own alcohol: drunk stages, swaying, blurred sight, throwing up - for you and everyone. Off: drinks are only food again (for another drunk mod).", 1, 0, 1, 1, {} },
 			// Display
 			{ "toasts", "Display", "Show notifications", "Short messages at the top of the screen.", 1, 0, 1, 1, {} },
+			// (1.4) Nexus: the notes and thoughts covered Skyrim's compass at the top - they can move
+			{ "toastPos", "Display", "Position of notifications", "Where notifications and people's thoughts appear on the screen. Move them if they cover your compass or another HUD element.", 0, 0, 4, 1,
+				{ "Top", "Below the compass", "Left side", "Right side", "Bottom" } },
 			{ "quotes", "Display", "Show NPC lines", "What people say to you appears as a quote.", 1, 0, 1, 1, {} },
 			{ "voice", "Display", "Spoken lines", "People say their lines out loud. Heartbound's own voices (made with ElevenLabs) - similar to Skyrim's, but not the original actors.", 1, 0, 1, 1, {} },
 			{ "expressions", "Display", "Facial expressions", "Smiles, blushes, jealousy (MfgFix NG).", 1, 0, 1, 1, {} },
@@ -1553,9 +1558,8 @@ namespace HB
 		if (auto t = SKSE::GetTaskInterface()) t->AddTask([id] { CutSpeech(id); });
 	}
 
-	void LipSync(RE::FormID id, const std::string& path)
+	void LipSyncTrack(RE::FormID id, std::vector<LipFrame> track)
 	{
-		auto track = LipTrack(path);
 		if (track.empty()) return;
 		const std::uint32_t gen = LipGen(id);
 		std::thread([id, gen, track = std::move(track)] {
@@ -1584,6 +1588,16 @@ namespace HB
 			}
 			if (LipGen(id) == gen) set(0, 0, 0, 0, 0);
 		}).detach();
+	}
+
+	void LipSync(RE::FormID id, const std::string& path) { LipSyncTrack(id, LipTrack(path)); }
+
+	bool Speaking(RE::Actor* a)
+	{
+		if (!a) return false;
+		std::scoped_lock l(g_speechLock);
+		auto it = g_speech.find(a->GetFormID());
+		return it != g_speech.end() && std::chrono::steady_clock::now() < it->second.until;
 	}
 
 	float Speak(RE::Actor* a, const std::string& text)
@@ -1624,6 +1638,59 @@ namespace HB
 			}
 		};
 		if (auto t = SKSE::GetTaskInterface()) t->AddTask(play);
+		else play();
+		return secs;
+	}
+
+	bool HasRecording(RE::Actor* a, const std::string& text)
+	{
+		const char* folder = VoiceFolder(a);
+		if (!folder) return false;
+		char name[16];
+		std::snprintf(name, sizeof(name), "%08x", Fnv1a(Persona(a, text)));
+		return std::filesystem::exists(std::string("Data\\Sound\\Voice\\Heartbound\\") + folder + "\\" + name + ".wav");
+	}
+
+	bool VoicePlaying(RE::Actor* a)
+	{
+		if (!a) return false;
+		std::scoped_lock l(g_speechLock);
+		auto it = g_speech.find(a->GetFormID());
+		return it != g_speech.end() && it->second.h.IsValid() && it->second.h.IsPlaying();
+	}
+
+	// (1.4) Skyrim's own line: the game finds it in "Skyrim - Voices" (the player's language); the mouth track comes
+	// with the table (two letters per 50 ms: how open, how bright), as the archive's lip files are not ours to read
+	float SpeakGame(RE::Actor* a, const char* folder, const char* file, float secs, const char* mouth, const char* ext)
+	{
+		if (!a) return 0.0f;
+		const std::string rel = std::string("Sound\\Voice\\Skyrim.esm\\") + folder + "\\" + file + ext;
+		std::vector<LipFrame> track;
+		for (const char* m = mouth; m[0] && m[1]; m += 2) track.push_back({ (m[0] - 'a') / 15.0f, (m[1] - 'a') / 15.0f });
+		const RE::FormID id = a->GetFormID();
+		auto play = [id, rel, secs, track = std::move(track)]() mutable {
+			CutSpeech(id);
+			auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+			auto audio = RE::BSAudioManager::GetSingleton();
+			if (!actor || !audio || !actor->Is3DLoaded()) return;
+			RE::BSResource::ID rid;
+			rid.GenerateFromPath(rel.c_str());
+			RE::BSSoundHandle h;
+			audio->GetSoundHandleByFile(h, rid, 0x1A, 128);
+			if (!h.IsValid()) { spdlog::warn("voice: no handle for {}", rel); return; }
+			auto root = actor->Get3D();
+			RE::NiAVObject* head = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
+			h.SetPosition(actor->GetPosition());
+			if (head || root) h.SetObjectToFollow(head ? head : root);
+			h.SetVolume(1.0f);
+			const bool ok = h.Play();
+			spdlog::info("voice (Skyrim) {} -> {}", rel, ok);
+			if (ok) {
+				{ std::scoped_lock l(g_speechLock); g_speech[id] = { h, std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(secs * 1000.0f) + 300) }; }
+				LipSyncTrack(id, std::move(track));
+			}
+		};
+		if (auto t = SKSE::GetTaskInterface()) t->AddTask(std::move(play));
 		else play();
 		return secs;
 	}

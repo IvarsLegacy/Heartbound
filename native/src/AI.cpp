@@ -38,12 +38,13 @@ namespace HB::AI
 			return sp && sp.get() == a;
 		}
 
-		bool ActorFree(RE::Actor* a)
+		bool ActorFree(RE::Actor* a, bool seatedOk = false)
 		{
 			if (!a || !a->Is3DLoaded() || a->IsDead() || a->IsInCombat() || a->IsInKillMove()) return false;
 			if (a->IsHostileToActor(P()) || a->IsAngryWithPlayer()) return false;
 			auto st = a->AsActorState();
-			if (!st || st->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) return false;
+			if (!st) return false;
+			if (const auto ss = st->GetSitSleepState(); ss != RE::SIT_SLEEP_STATE::kNormal && !(seatedOk && ss == RE::SIT_SLEEP_STATE::kIsSitting)) return false;
 			if (st->IsBleedingOut() || st->IsSwimming() || a->IsOnMount()) return false;
 			if (InDialogueWith(a)) return false;
 			if (a->GetCurrentScene()) return false;   // (1.2) busy in a quest scene: never pull her out of it
@@ -690,6 +691,7 @@ namespace HB::AI
 			}
 		}
 		TogetherAndDanger(now);
+		BanterWatch();   // (1.4)
 		MeetingTick();
 		// whoever lives with you greets you when you come home - she comes over first
 		if (!busy)
@@ -721,6 +723,7 @@ namespace HB::AI
 
 		if (!PlayerFree(false)) return;
 		if (UI::PromptOpen()) return;
+		if (BanterTick(rn)) return;   // (1.4) banter: a remark, or two partners talking
 		if (Cfg("initiative") && rn >= nextPartner) {
 			nextPartner = rn + FreqSeconds() * (0.7 + Rand01() * 0.6);
 			if (PartnerInitiative()) return;
@@ -731,6 +734,8 @@ namespace HB::AI
 			Admirers();
 		}
 	}
+
+	bool ActorFreePub(RE::Actor* a, bool seatedOk) { return ActorFree(a, seatedOk); }
 
 	void SetInGame() { inGame = true; }
 	void Start()

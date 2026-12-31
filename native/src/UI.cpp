@@ -1357,7 +1357,7 @@ namespace HB::UI
 	{
 		if (!Cfg("toasts") && kind != 4 && kind != 6) return;
 		if (!prisma || !hudReady) { SendEvent("HB_Notify", text, 0, nullptr); return; }
-		const std::string js = "toast(" + Q(text) + "," + std::to_string(kind) + ");";
+		const std::string js = "toast(" + Q(text) + "," + std::to_string(kind) + "," + std::to_string(Cfg("toastPos")) + ");";
 		SKSE::GetTaskInterface()->AddUITask([js] { HudRun(js); });
 	}
 

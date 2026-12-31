@@ -96,6 +96,95 @@ namespace HB
 				Toast("♥ Heartbound self-test: toast", 1);
 				UI::SetGuide("♥ Self-test · guide line");
 			});
+			if (withScene == 7) {   // (1.4) banter: a remark to you, two partners talking, nobody else talking
+				std::vector<RE::FormID> two;
+				std::vector<Rel> saved;
+				for (int tries = 0; tries < 20; ++tries) {   // after loading, the people of the inn often sit or play a scene: wait until two are free
+					std::vector<RE::FormID> found;
+					Main([&] {
+						auto p = RE::PlayerCharacter::GetSingleton();
+						auto around = AI::NearbyActors(900.0f);
+						std::ranges::sort(around, [p](RE::Actor* a, RE::Actor* b) { return a->GetPosition().GetDistance(p->GetPosition()) < b->GetPosition().GetDistance(p->GetPosition()); });
+						for (auto a : around) {
+							if (found.size() == 2) break;
+							const bool free = AI::ActorFreePub(a, true);   // banter: someone sitting at the table may talk too
+							auto st = a->AsActorState();
+							spdlog::info("TEST banter: candidate {} {:.0f} away, free {} (sit {}, scene {})", Name(a), a->GetPosition().GetDistance(p->GetPosition()), free,
+								st ? static_cast<int>(st->GetSitSleepState()) : -1, a->GetCurrentScene() != nullptr);
+							if (free) found.push_back(a->GetFormID());
+						}
+					});
+					if (found.size() == 2) { two = found; break; }
+					Sleep(3.0);
+				}
+				Main([&] {
+					std::scoped_lock l(Lock());
+					for (auto id : two) {
+						auto a = RE::TESForm::LookupByID<RE::Actor>(id);
+						Rel& r = GetRel(a);
+						saved.push_back(r);
+						r.stage = kPartner; r.content = 75.0f; r.heartbroken = false; r.movedOn = false; r.jeal = 0.0f; r.fear = 0.0f;
+					}
+				});
+				check(two.size() == 2, std::format("banter: two people free to talk nearby ({})", two.size()));
+				auto rel = [](RE::FormID id) { return FindRel(id); };
+				if (two.size() == 2) {
+					std::string res;
+					Main([&] { std::scoped_lock l(Lock()); res = AI::BanterTest(0); });
+					check(res == "remark", "banter: a partner says something to you (" + res + ")");
+					Sleep(6.0);
+					Main([&] { std::scoped_lock l(Lock()); res = AI::BanterTest(1); });
+					check(res == "exchange", "banter: two partners talk to each other (" + res + ")");
+					bool left = true;
+					for (int i = 0; i < 30 && left; ++i) { Sleep(1.0); Main([&] { left = AI::BanterQueued(); }); }
+					check(!left, "banter: the whole exchange was said, line after line");
+					Sleep(4.0);
+					Main([&] { std::scoped_lock l(Lock()); if (Rel* r = rel(two[0])) r->content = 25.0f; if (Rel* r = rel(two[1])) r->stage = kFriend; res = AI::BanterTest(0); });
+					check(res == "remark", "banter: an unhappy partner says something too (" + res + ") - see the line above: one of the sad ones");
+					Sleep(6.0);
+					Main([&] { std::scoped_lock l(Lock()); if (Rel* r = rel(two[0])) r->stage = kFriend; res = AI::BanterTest(0); });
+					check(res != "remark", "banter: a friend who is no partner says nothing (" + res + ")");
+					Main([&] { std::scoped_lock l(Lock()); res = AI::BanterTest(1); });
+					check(res != "exchange", "banter: no exchange without two partners (" + res + ")");
+					// (1.4) Skyrim's own lines: the sound must come out of the player's voice archive
+					size_t lines = 0;
+					Main([&] { lines = AI::BanterGameLines(); });
+					check(lines > 200, std::format("banter: Skyrim's own lines in the table ({})", lines));
+					std::string heard;
+					for (auto ext : { ".wav", ".fuz", ".xwm" }) {
+						std::string path;
+						bool playing = false;
+						Main([&] { if (auto a = RE::TESForm::LookupByID<RE::Actor>(two[0])) path = AI::BanterGameTest(a, ext); });
+						Sleep(0.8);
+						Main([&] { playing = VoicePlaying(RE::TESForm::LookupByID<RE::Actor>(two[0])); });
+						spdlog::info("TEST banter: Skyrim line {} sounds: {}", path, playing);
+						if (playing) { heard = path; break; }
+						Sleep(0.5);
+					}
+					check(!heard.empty(), "banter: one of Skyrim's own lines sounds (" + heard + ")");
+					Main([&] { std::scoped_lock l(Lock()); for (size_t i = 0; i < two.size(); ++i) if (Rel* r = rel(two[i])) *r = saved[i]; });
+				}
+				spdlog::info("TEST ===== Heartbound self-test end (banter) - {} failed =====", fails);
+				spdlog::default_logger()->flush();
+				running = false;
+				return;
+			}
+			if (withScene == 8) {   // (1.4) Nexus: the notes covered the compass - every position once, a picture is taken of each
+				int old = 0;
+				Main([&] { old = Cfg("toastPos"); });
+				for (int pos = 0; pos <= 4; ++pos) {
+					int now = -1;
+					Main([&] { SetCfg("toastPos", pos); now = Cfg("toastPos"); Toast(std::format("Heartbound note - position {}", pos), 0); Toast("\"I have seen you around.\"", 5); });
+					check(now == pos, std::format("position {} set ({})", pos, now));
+					spdlog::info("TEST pos {} shown", pos);
+					Sleep(6.0);
+				}
+				Main([&] { SetCfg("toastPos", old); });
+				spdlog::info("TEST ===== Heartbound self-test end (positions) - {} failed =====", fails);
+				spdlog::default_logger()->flush();
+				running = false;
+				return;
+			}
 			if (withScene == 6) {   // (1.3.1) user: the same edge cases with every mod. A partnership that ends here (she breaks up,
 				// "forget everything") must not come back by itself - tested with Skyrim's own marriage, the one outside source of
 				// "partner again" the bare test copy has (Amorous Adventures / On Demand are not installed there)

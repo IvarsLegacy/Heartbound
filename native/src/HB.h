@@ -525,6 +525,11 @@ namespace HB
 	void Toast(const std::string& text, int kind = 0);   // 0 info, 1 love, 2 hurt, 3 jealous, 4 stage, 5 quote
 	void Narrate(const std::string& raw, RE::Actor* a, int kind);
 	float Speak(RE::Actor* a, const std::string& text);   // seconds the line lasts (0 = no recording)
+	bool Speaking(RE::Actor* a);   // (1.4) a Heartbound line of {his} is still playing
+	bool HasRecording(RE::Actor* a, const std::string& text);   // (1.4) Heartbound has this line in {his} voice
+	// (1.4) one of Skyrim's own lines, played from the player's own voice archive (Sound\Voice\Skyrim.esm\<folder>\<file>)
+	float SpeakGame(RE::Actor* a, const char* folder, const char* file, float secs, const char* mouth, const char* ext = ".wav");
+	bool VoicePlaying(RE::Actor* a);   // (1.4 test) {his} line really sounds right now
 	void StopSpeech(RE::Actor* a);                         // she breaks off: her line and her lips stop
 	void Quote(RE::Actor* a, const std::string& text, int kind = 5);
 	void Say(RE::Actor* a, const std::string& key);
@@ -608,5 +613,12 @@ namespace HB
 		std::vector<RE::Actor*> BedPartners();
 		std::vector<RE::Actor*> NearbyActors(float radius);
 		bool SkyrimNetAction(RE::Actor* a, const std::string& act, bool fire);   // (1.2.7)
+		bool ActorFreePub(RE::Actor* a, bool seatedOk = false);   // (1.4) free to talk: not fighting, in a scene or a conversation (sitting only if seatedOk)
+		void BanterWatch();                // (1.4) Banter.cpp: every second - who fought at your side
+		bool BanterTick(double realNow);   // (1.4) a remark to you, or two partners talking (true: something was said)
+		std::string BanterTest(int what);  // (1.4) test: 0 a remark now, 1 an exchange now
+		bool BanterQueued();
+		std::string BanterGameTest(RE::Actor* a, const char* ext);   // (1.4 test) plays one of Skyrim's own lines
+		size_t BanterGameLines();
 	}
 }

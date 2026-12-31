@@ -6,6 +6,12 @@
   html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; height: 100%; pointer-events: none; }
   body { font-family: "Futura Condensed", "Segoe UI", "Segoe UI Symbol", Arial, sans-serif; color: #efe4da; }
   #toasts { position: absolute; top: 5vh; left: 50%; transform: translateX(-50%); width: 46vw; display: flex; flex-direction: column; align-items: center; gap: 0.7vh; }
+  /* (1.4) where the notes appear - chosen in the settings (Display); 0 = top, as before */
+  #toasts.p1 { top: 14vh; }
+  #toasts.p2 { top: 30vh; left: 2vw; transform: none; width: 30vw; align-items: flex-start; }
+  #toasts.p3 { top: 30vh; left: auto; right: 2vw; transform: none; width: 30vw; align-items: flex-end; }
+  #toasts.p4 { top: auto; bottom: 14vh; }   /* below Activate ("E Talk"), above the subtitles */
+  #toasts.p2 .t, #toasts.p3 .t { max-width: 30vw; }
   .t { font-size: 1.9vh; padding: 0.7vh 1.3vw; border-radius: 5px; background: rgba(16,8,12,0.74); border: 1px solid rgba(232,150,170,0.25);
        text-shadow: 0 1px 2px #000; opacity: 0; transform: translateY(-0.8vh); transition: opacity 0.4s, transform 0.4s; text-align: center; max-width: 46vw; }
   .t.on { opacity: 1; transform: none; }
@@ -35,8 +41,9 @@
 <div id="toasts"></div>
 <div id="guide"></div>
 <script>
-  function toast(text, kind) {
+  function toast(text, kind, pos) {
     var box = document.getElementById("toasts");
+    box.className = pos ? "p" + pos : "";
     while (box.children.length >= 4) box.removeChild(box.firstChild);
     var el = document.createElement("div");
     el.className = "t k" + (kind || 0);

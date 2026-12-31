@@ -1655,3 +1655,357 @@ Sultry	Sultry
 Young and eager	Young and eager
 silent	silent
 A changes it - you hear {him} at once. Automatic picks a voice by {his} voice in Skyrim. More voices come with the Heartbound Voices packs.	A changes it - you hear {him} at once. Automatic picks a voice by {his} voice in Skyrim. More voices come with the Heartbound Voices packs.
+Banter	Banter
+Partners talk to you on their own now and then - on the road, at home, in town, after a fight. Two of your partners close together talk to each other too.	Partners talk to you on their own now and then - on the road, at home, in town, after a fight. Two of your partners close together talk to each other too.
+Just you, me, and the open road. I could get used to this.	Just you, me, and the open road. I could get used to this.
+Do you ever know where we're going, or do you just pick a direction?	Do you ever know where we're going, or do you just pick a direction?
+My feet hurt. Don't tell anyone I said that.	My feet hurt. Don't tell anyone I said that.
+Look at that view. Almost as good as the company.	Look at that view. Almost as good as the company.
+If we see another bear, you're carrying me.	If we see another bear, you're carrying me.
+I used to think adventures were something for bards' songs. Then I met you.	I used to think adventures were something for bards' songs. Then I met you.
+Walk a little slower. I like having you next to me.	Walk a little slower. I like having you next to me.
+Every road with you ends somewhere I'd never have gone alone.	Every road with you ends somewhere I'd never have gone alone.
+You hum when you think no one's listening. I like it.	You hum when you think no one's listening. I like it.
+Remind me why we didn't take the carriage?	Remind me why we didn't take the carriage?
+The mountains always look closer than they are.	The mountains always look closer than they are.
+Stay close. Skyrim has teeth.	Stay close. Skyrim has teeth.
+Look up. Have you ever seen so many stars?	Look up. Have you ever seen so many stars?
+The night's cold. You're not. Come here.	The night's cold. You're not. Come here.
+Both moons are out tonight. My mother always said that brings luck to lovers.	Both moons are out tonight. My mother always said that brings luck to lovers.
+I'm not scared of the dark. I just like holding your hand in it.	I'm not scared of the dark. I just like holding your hand in it.
+We should make camp soon. Somewhere with a fire... and you.	We should make camp soon. Somewhere with a fire... and you.
+The lights in the sky are dancing again. Stay a moment and watch them with me.	The lights in the sky are dancing again. Stay a moment and watch them with me.
+Wonderful. Wet boots, wet hair, wet everything.	Wonderful. Wet boots, wet hair, wet everything.
+Rain doesn't bother me. Not with you here.	Rain doesn't bother me. Not with you here.
+Let's find a roof. Or don't - kissing in the rain has its charm.	Let's find a roof. Or don't - kissing in the rain has its charm.
+I can't feel my fingers. Hold them for me?	I can't feel my fingers. Hold them for me?
+Snow again. Skyrim never runs out of it.	Snow again. Skyrim never runs out of it.
+Your nose is red. It's adorable.	Your nose is red. It's adorable.
+Stand closer. I'm stealing your warmth, and I'm not sorry.	Stand closer. I'm stealing your warmth, and I'm not sorry.
+Fresh snow, and no footprints in it but ours.	Fresh snow, and no footprints in it but ours.
+Everyone's staring. Let them - I'm with you.	Everyone's staring. Let them - I'm with you.
+Let's not get caught up in anyone's troubles today. Just one day.	Let's not get caught up in anyone's troubles today. Just one day.
+If you start helping every stranger with a lost goat, I'm going to the inn without you.	If you start helping every stranger with a lost goat, I'm going to the inn without you.
+I wonder what they say about us when we've passed.	I wonder what they say about us when we've passed.
+The smell of fresh bread... We could stop. Just for a moment.	The smell of fresh bread... We could stop. Just for a moment.
+Keep an eye on your coin purse. I'll keep an eye on you.	Keep an eye on your coin purse. I'll keep an eye on you.
+Somebody here owes you a favour, I'm sure of it. Somebody always does.	Somebody here owes you a favour, I'm sure of it. Somebody always does.
+A warm fire, a cold mead, and you. That's all I need.	A warm fire, a cold mead, and you. That's all I need.
+That bard plays the same three songs every time. I still like them with you here.	That bard plays the same three songs every time. I still like them with you here.
+Let's stay a while. The road can wait until morning.	Let's stay a while. The road can wait until morning.
+Buy me a drink? I'll make it worth your while... with my company.	Buy me a drink? I'll make it worth your while... with my company.
+Don't look now, but the innkeeper keeps smiling at you. Should I be worried?	Don't look now, but the innkeeper keeps smiling at you. Should I be worried?
+Sweetrolls. Two. Don't argue.	Sweetrolls. Two. Don't argue.
+It's good to be home. Our home.	It's good to be home. Our home.
+I tidied up a little. Don't look in the chest by the bed.	I tidied up a little. Don't look in the chest by the bed.
+Sit with me by the fire for a while. The world can manage without you for one evening.	Sit with me by the fire for a while. The world can manage without you for one evening.
+I love the quiet here. Just us, and nobody wanting anything from you.	I love the quiet here. Just us, and nobody wanting anything from you.
+Shall I cook tonight, or are you feeling brave?	Shall I cook tonight, or are you feeling brave?
+This place feels empty when you're gone. Now it doesn't.	This place feels empty when you're gone. Now it doesn't.
+We should get a cat. Or a dog. Or both. Think about it.	We should get a cat. Or a dog. Or both. Think about it.
+Take your boots off. You're tracking half the hold across the floor.	Take your boots off. You're tracking half the hold across the floor.
+I don't like this place. Stay where I can see you.	I don't like this place. Stay where I can see you.
+Something's watching us. I can feel it.	Something's watching us. I can feel it.
+If this is your idea of a romantic outing, we need to talk.	If this is your idea of a romantic outing, we need to talk.
+Dead things should stay dead. Somebody tell them.	Dead things should stay dead. Somebody tell them.
+Watch your step - and the pressure plates. Especially the pressure plates.	Watch your step - and the pressure plates. Especially the pressure plates.
+How deep does this go? Never mind. Don't answer that.	How deep does this go? Never mind. Don't answer that.
+Next time, let's pick a ruin with fewer spiders.	Next time, let's pick a ruin with fewer spiders.
+Whatever we find down here, we split it. Except the jewellery - that's mine.	Whatever we find down here, we split it. Except the jewellery - that's mine.
+Are you hurt? Let me look at you.	Are you hurt? Let me look at you.
+That was close. Too close.	That was close. Too close.
+You fight like a storm. Remind me never to make you angry.	You fight like a storm. Remind me never to make you angry.
+Is that your blood or theirs? ...Good. Theirs.	Is that your blood or theirs? ...Good. Theirs.
+My heart's still pounding. And not only from the fight.	My heart's still pounding. And not only from the fight.
+We make a good team, you and I.	We make a good team, you and I.
+Next time, wait for me before you charge in.	Next time, wait for me before you charge in.
+Still standing. Both of us. That's what counts.	Still standing. Both of us. That's what counts.
+Sometimes I still can't believe we're married.	Sometimes I still can't believe we're married.
+Every morning I wake up and remember I'm yours. It's a good way to start a day.	Every morning I wake up and remember I'm yours. It's a good way to start a day.
+When we're old and grey, I'll still follow you into every ruin. Slower, though.	When we're old and grey, I'll still follow you into every ruin. Slower, though.
+Have I told you today that I'm glad I married you?	Have I told you today that I'm glad I married you?
+Our vows were the best words I ever said.	Our vows were the best words I ever said.
+I'd marry you again. Every day, if the priests would let me.	I'd marry you again. Every day, if the priests would let me.
+I keep picturing the wedding. Flowers, the temple... you.	I keep picturing the wedding. Flowers, the temple... you.
+Have you thought about when? The wedding, I mean.	Have you thought about when? The wedding, I mean.
+Engaged. To you. I still have to say it out loud sometimes.	Engaged. To you. I still have to say it out loud sometimes.
+I was just thinking about you. Even though you're right here.	I was just thinking about you. Even though you're right here.
+You're quiet today. What are you thinking about?	You're quiet today. What are you thinking about?
+Thank you. For all of it. I don't say it enough.	Thank you. For all of it. I don't say it enough.
+You have a way of making every ordinary day feel like an adventure.	You have a way of making every ordinary day feel like an adventure.
+Hold my hand for a bit? No reason.	Hold my hand for a bit? No reason.
+Whatever happens out there, I'm with you.	Whatever happens out there, I'm with you.
+I like who I am when I'm with you.	I like who I am when I'm with you.
+Did you know you smile with your eyes? Well. Now you do.	Did you know you smile with your eyes? Well. Now you do.
+We hardly talk anymore. Have you noticed?	We hardly talk anymore. Have you noticed?
+Sometimes I feel like just another face in your travels.	Sometimes I feel like just another face in your travels.
+Do you still think about us? About me?	Do you still think about us? About me?
+I miss the way things were in the beginning.	I miss the way things were in the beginning.
+Never mind. It's nothing. ...It's not nothing.	Never mind. It's nothing. ...It's not nothing.
+So. How did you end up with this one?	So. How did you end up with this one?
+Same as you, I expect. I didn't stand a chance.	Same as you, I expect. I didn't stand a chance.
+Does the snoring keep you up too?	Does the snoring keep you up too?
+Every night. I've started sleeping with wax in my ears.	Every night. I've started sleeping with wax in my ears.
+If anything happens out there, we look after each other. Agreed?	If anything happens out there, we look after each other. Agreed?
+Agreed. Someone has to keep them alive.	Agreed. Someone has to keep them alive.
+I'm making stew tonight. Will you help?	I'm making stew tonight. Will you help?
+Only if I get to pick the spices.	Only if I get to pick the spices.
+Fine. But no frost salts this time.	Fine. But no frost salts this time.
+I used to think I'd mind sharing.	I used to think I'd mind sharing.
+And now?	And now?
+Now I'm just glad there's someone to complain to.	Now I'm just glad there's someone to complain to.
+Did you see the look on that bandit's face?	Did you see the look on that bandit's face?
+Priceless. We should fight side by side more often.	Priceless. We should fight side by side more often.
+I never expected to find a friend in all this.	I never expected to find a friend in all this.
+Neither did I. Life is strange like that.	Neither did I. Life is strange like that.
+Tell me, has our wanderer ever stayed in one place for long?	Tell me, has our wanderer ever stayed in one place for long?
+Not once. I've stopped unpacking.	Not once. I've stopped unpacking.
+Still here, I see.	Still here, I see.
+Still here. Get used to it.	Still here. Get used to it.
+Don't stand so close. People will think we're friends.	Don't stand so close. People will think we're friends.
+Nobody would ever think that.	Nobody would ever think that.
+I was here first, you know.	I was here first, you know.
+And yet here I am. Funny how that works.	And yet here I am. Funny how that works.
+You're in my spot.	You're in my spot.
+Your spot? I don't see your name on it.	Your spot? I don't see your name on it.
+Give it time.	Give it time.
+I know what you're doing.	I know what you're doing.
+Being charming? It comes naturally.	Being charming? It comes naturally.
+Some of us were chosen for good reasons.	Some of us were chosen for good reasons.
+And some of us for the better ones.	And some of us for the better ones.
+...You fought well today. Don't let it go to your head.	...You fought well today. Don't let it go to your head.
+Was that a compliment? From you?	Was that a compliment? From you?
+Don't get used to it.	Don't get used to it.
+Position of notifications	Position of notifications
+Where notifications and people's thoughts appear on the screen. Move them if they cover your compass or another HUD element.	Where notifications and people's thoughts appear on the screen. Move them if they cover your compass or another HUD element.
+Top	Top
+Below the compass	Below the compass
+Left side	Left side
+Right side	Right side
+Bottom	Bottom
+Our wedding is soon, under Mara's loving eyes. It'll be perfect.	Our wedding is soon, under Mara's loving eyes. It'll be perfect.
+The wedding is soon. It'll be a good day.	The wedding is soon. It'll be a good day.
+I've got your back.	I've got your back.
+I'm right behind you.	I'm right behind you.
+You and I, we're the only people in Skyrim worth loving. That's what I think.	You and I, we're the only people in Skyrim worth loving. That's what I think.
+I'm looking forward to our wedding. You and me....	I'm looking forward to our wedding. You and me....
+I thought about becoming a bandit. I decided I preferred clean clothes and fresh mead.	I thought about becoming a bandit. I decided I preferred clean clothes and fresh mead.
+There may be no enemy more foul than a walking corpse.	There may be no enemy more foul than a walking corpse.
+These ruins and their mechanical inhabitants are all that remain of the Dwemer.	These ruins and their mechanical inhabitants are all that remain of the Dwemer.
+Don't get too far ahead.	Don't get too far ahead.
+So many shadowy corners to strike from! I could learn to like this place.	So many shadowy corners to strike from! I could learn to like this place.
+Silence will serve us well in this place. Let us take our foes by surprise.	Silence will serve us well in this place. Let us take our foes by surprise.
+Be wary for traps. If you spy one, try to get an enemy to trigger it.	Be wary for traps. If you spy one, try to get an enemy to trigger it.
+I can see the battle-lust in your eyes. Doom will surely come to any who cross your path.	I can see the battle-lust in your eyes. Doom will surely come to any who cross your path.
+There is no adversary more deadly than a vampire. They are as cruel as they are cunning.	There is no adversary more deadly than a vampire. They are as cruel as they are cunning.
+It's said that the Forsworn make dark pacts with the Hagravens, and that is why they can use magic.	It's said that the Forsworn make dark pacts with the Hagravens, and that is why they can use magic.
+There is an unnatural chill in the air. Some evil power is at work in this place.	There is an unnatural chill in the air. Some evil power is at work in this place.
+I do not envy those creatures that make a home in such cold, dark places as this.	I do not envy those creatures that make a home in such cold, dark places as this.
+Careful. Our footsteps will echo in every chamber and tunnel.	Careful. Our footsteps will echo in every chamber and tunnel.
+As we walk these stone passages, we delve into the very bones of the earth.	As we walk these stone passages, we delve into the very bones of the earth.
+The Dwemer who built this place were sometimes called Dwarves, but history records that they were no shorter than humans.	The Dwemer who built this place were sometimes called Dwarves, but history records that they were no shorter than humans.
+There are scholars in Cyrodiil who have dedicated their lives to solving the mystery of the Dwemers' disappearance.	There are scholars in Cyrodiil who have dedicated their lives to solving the mystery of the Dwemers' disappearance.
+It is remarkable that so many of these ancient Dwemer creations still function.	It is remarkable that so many of these ancient Dwemer creations still function.
+There are those who believe that the entire Dwemer race will one day return just as suddenly as it vanished.	There are those who believe that the entire Dwemer race will one day return just as suddenly as it vanished.
+It is strange to think that these chambers were once home to the ancient Nords.	It is strange to think that these chambers were once home to the ancient Nords.
+I feel the eyes of angry spirits upon us. We are not welcome here.	I feel the eyes of angry spirits upon us. We are not welcome here.
+Few would dare to trespass in these ruins. What you lack in wisdom, you make up for in courage.	Few would dare to trespass in these ruins. What you lack in wisdom, you make up for in courage.
+Do not ask me to take treasures from this place. I will not risk the anger of the dead.	Do not ask me to take treasures from this place. I will not risk the anger of the dead.
+In a mine, the poor man labors to find precious stones that only the rich man can afford.	In a mine, the poor man labors to find precious stones that only the rich man can afford.
+I wonder how many poor souls have lost their lives working these tunnels.	I wonder how many poor souls have lost their lives working these tunnels.
+These earthen passages do not agree with me. I already miss the wind and sky.	These earthen passages do not agree with me. I already miss the wind and sky.
+The fewer of these mines we venture into, the happier I'll be.	The fewer of these mines we venture into, the happier I'll be.
+Our wedding is soon. I'll see you then!	Our wedding is soon. I'll see you then!
+When I was a child, my village was burned to the ground by bandits. Do you know I actually saw one laugh as he ran my brother through...	When I was a child, my village was burned to the ground by bandits. Do you know I actually saw one laugh as he ran my brother through...
+I hope there's more bandits around... their numbers could use a little more thinning.	I hope there's more bandits around... their numbers could use a little more thinning.
+These bandits would stab each other in the back if it meant an extra coin in their pockets.	These bandits would stab each other in the back if it meant an extra coin in their pockets.
+Bandits... the worst type of scum.	Bandits... the worst type of scum.
+If there's one thing I'm certain of, it's that draugr burn like tinder. We could use that to our advantage.	If there's one thing I'm certain of, it's that draugr burn like tinder. We could use that to our advantage.
+Many have fallen in this crypt. The Draugr show no mercy.	Many have fallen in this crypt. The Draugr show no mercy.
+Ugh, Draugr. They reek of decay.	Ugh, Draugr. They reek of decay.
+Perhaps we can find some treasure if we search the grounds of the fort thoroughly.	Perhaps we can find some treasure if we search the grounds of the fort thoroughly.
+If fought more than my share of bandits in places like this.	If fought more than my share of bandits in places like this.
+Keep your eyes open for ambushes. These forts have too many blind corners.	Keep your eyes open for ambushes. These forts have too many blind corners.
+Vampires... an unclean lot. It will be a pleasure to clear this place.	Vampires... an unclean lot. It will be a pleasure to clear this place.
+Don't let the vampires strike you or else you may get infected with their blood poisoning.	Don't let the vampires strike you or else you may get infected with their blood poisoning.
+Be aware of rune traps on the ground or else this could be a very short expedition.	Be aware of rune traps on the ground or else this could be a very short expedition.
+Kill these casters as fast as you can, otherwise they may summon creatures we don't want to deal with.	Kill these casters as fast as you can, otherwise they may summon creatures we don't want to deal with.
+Ugh... dark sorcery. Always makes my skin crawl.	Ugh... dark sorcery. Always makes my skin crawl.
+Killed my first creature in a cave just like this... I'll never forget it.	Killed my first creature in a cave just like this... I'll never forget it.
+I'm certain we'll find some treasure down here.	I'm certain we'll find some treasure down here.
+Keep your eyes open, I don't like the looks of this place.	Keep your eyes open, I don't like the looks of this place.
+Exploring these caves feels like coming home. I missed this.	Exploring these caves feels like coming home. I missed this.
+These are the most dangerous, but the most profitable types of ruins. The dwarves must have been a prosperous race.	These are the most dangerous, but the most profitable types of ruins. The dwarves must have been a prosperous race.
+Watch the walls for the sphere constructs... they can appear in the blink of an eye.	Watch the walls for the sphere constructs... they can appear in the blink of an eye.
+The dwarves were masters at subterranean construction... these ruins show  only a fraction of their capabilities.	The dwarves were masters at subterranean construction... these ruins show  only a fraction of their capabilities.
+Mzinchaleft. I swore I'd never return here.	Mzinchaleft. I swore I'd never return here.
+I almost died in a ruin just like this.	I almost died in a ruin just like this.
+Danger's about, I can tell. Be cautious.	Danger's about, I can tell. Be cautious.
+Can you just imagine how ancient this place must be? Hundreds of years? Thousands?	Can you just imagine how ancient this place must be? Hundreds of years? Thousands?
+There could be Draugr about, I can smell the decay in the air.	There could be Draugr about, I can smell the decay in the air.
+I've ventured into quite a few Nord ruins in my day.	I've ventured into quite a few Nord ruins in my day.
+Lead on. I'm behind you.	Lead on. I'm behind you.
+To Oblivion and back, as they say.	To Oblivion and back, as they say.
+I'd rather fight bandits than draugr. At least bandits know when to stay dead.	I'd rather fight bandits than draugr. At least bandits know when to stay dead.
+Taken alone, the draugr aren't so fearsome. They're far more deadly in greater numbers.	Taken alone, the draugr aren't so fearsome. They're far more deadly in greater numbers.
+It probably took some Dwemer craftsman a year to build one of those things.	It probably took some Dwemer craftsman a year to build one of those things.
+If it wasn't for all the dangers in here, this place could almost be cozy.	If it wasn't for all the dangers in here, this place could almost be cozy.
+When I was a child, I dreamed about having a fort like this all to myself.	When I was a child, I dreamed about having a fort like this all to myself.
+I wonder if we'll come across some bandits who've just finished roasting a rabbit on a spit. Maybe they'll have a keg of ale, too.	I wonder if we'll come across some bandits who've just finished roasting a rabbit on a spit. Maybe they'll have a keg of ale, too.
+If my ma could see me now, she'd scold me good. She'd tell me I should know better than to go poking around in abandoned forts.	If my ma could see me now, she'd scold me good. She'd tell me I should know better than to go poking around in abandoned forts.
+You can't argue with these mages. They'll attack you on sight.	You can't argue with these mages. They'll attack you on sight.
+These Forsworn are just savages. They live in caves and ruins when civilized folk build towns and cities.	These Forsworn are just savages. They live in caves and ruins when civilized folk build towns and cities.
+By the Nine, I'd pay good money for a pint of ale to warm my bones!	By the Nine, I'd pay good money for a pint of ale to warm my bones!
+Curse this chill! I should have dressed more warmly.	Curse this chill! I should have dressed more warmly.
+If this cold numbs my fingers any worse, I'll scarcely be able to hold a weapon.	If this cold numbs my fingers any worse, I'll scarcely be able to hold a weapon.
+Gods, I'd hate to lose my footing in a place like this. A fall on this stony floor will break bones.	Gods, I'd hate to lose my footing in a place like this. A fall on this stony floor will break bones.
+What good is a sword or an axe against an enemy made of brass and steel?	What good is a sword or an axe against an enemy made of brass and steel?
+It's unnatural, building all these machines. If you ask me, the Dwemer got what they deserved.	It's unnatural, building all these machines. If you ask me, the Dwemer got what they deserved.
+I don't like fighting these Dwemer creations. Where's the fun in killing something that doesn't even bleed?	I don't like fighting these Dwemer creations. Where's the fun in killing something that doesn't even bleed?
+Watch out for the hot steam vents down here. They'll burn you worse than fire.	Watch out for the hot steam vents down here. They'll burn you worse than fire.
+They say ruins like these are filled with treasure. Of course, they're filled with traps, too.	They say ruins like these are filled with treasure. Of course, they're filled with traps, too.
+I could have sworn I heard something right behind us.	I could have sworn I heard something right behind us.
+I'll bet some of these artifacts would fetch a good price. I hope they're not cursed.	I'll bet some of these artifacts would fetch a good price. I hope they're not cursed.
+I wonder what the ancient Nords did in these ruins. Unspeakable sacrifices, maybe?	I wonder what the ancient Nords did in these ruins. Unspeakable sacrifices, maybe?
+The cloying air in this place is almost unbearable.	The cloying air in this place is almost unbearable.
+My nose and mouth are so full of dust, I can hardly breath.	My nose and mouth are so full of dust, I can hardly breath.
+Wouldn't it be something if we found a vein of gold?	Wouldn't it be something if we found a vein of gold?
+It would be easy for someone -- or something -- to sneak up on us down here.	It would be easy for someone -- or something -- to sneak up on us down here.
+By the gods, let this mine be small so we can be done with it quickly.	By the gods, let this mine be small so we can be done with it quickly.
+Bandits know nothing of pity or mercy. No need to show them any either.	Bandits know nothing of pity or mercy. No need to show them any either.
+A group of bandits descended on Dawnstar once... if it wasn't for the guard, who knows what they could have done to the place.	A group of bandits descended on Dawnstar once... if it wasn't for the guard, who knows what they could have done to the place.
+Bandits are the worst lot. They'd steal from their own mothers given the chance.	Bandits are the worst lot. They'd steal from their own mothers given the chance.
+This place must be cleansed. These draugr were once living beings and they deserve better.	This place must be cleansed. These draugr were once living beings and they deserve better.
+These poor souls... suffering in eternal servitude.	These poor souls... suffering in eternal servitude.
+The thought of the dead rising... makes me sick to my stomach.	The thought of the dead rising... makes me sick to my stomach.
+I thought I heard footsteps. Be careful.	I thought I heard footsteps. Be careful.
+When I was a young acolyte of Vaermina, I paid my dues in a shrine located within the catacombs of a fort in Cyrodiil.	When I was a young acolyte of Vaermina, I paid my dues in a shrine located within the catacombs of a fort in Cyrodiil.
+I served as a healer in a fort not unlike this one long ago.	I served as a healer in a fort not unlike this one long ago.
+Her Benevolence has taught me patience and mercy, but these vampires deserve none of it.	Her Benevolence has taught me patience and mercy, but these vampires deserve none of it.
+A good friend of mine was infected by a vampire long ago. He killed himself rather than change into one of those... things.	A good friend of mine was infected by a vampire long ago. He killed himself rather than change into one of those... things.
+Vampires are utter abominations. We need to do everything in our power to destroy them.	Vampires are utter abominations. We need to do everything in our power to destroy them.
+Being a priest of Vaermina put me very close to dark sorcery at its worst.	Being a priest of Vaermina put me very close to dark sorcery at its worst.
+Let's try and stay together, the sorcerers in these places tend to... well, harvest bodies for parts.	Let's try and stay together, the sorcerers in these places tend to... well, harvest bodies for parts.
+I've seen my share of black magic, but that's all in the past now.	I've seen my share of black magic, but that's all in the past now.
+Why anything would chose to reside down here is beyond me.	Why anything would chose to reside down here is beyond me.
+These caves... they harbor ill omens, I can sense it.	These caves... they harbor ill omens, I can sense it.
+Trust in Mara... she'll protect us in this dark place.	Trust in Mara... she'll protect us in this dark place.
+I don't like the looks of this place... not at all.	I don't like the looks of this place... not at all.
+I don't know what persuaded you to assist me when we met in Dawnstar, but I'm glad you did.	I don't know what persuaded you to assist me when we met in Dawnstar, but I'm glad you did.
+I've done a lot of... questionable things in my life. Serving Vaermina was a horrible mistake, and I hope Mara will forgive me one day.	I've done a lot of... questionable things in my life. Serving Vaermina was a horrible mistake, and I hope Mara will forgive me one day.
+I was recruited as an acolyte of Vaermina as a young elf. I had no real childhood to speak of... we weren't permitted to socialize.	I was recruited as an acolyte of Vaermina as a young elf. I had no real childhood to speak of... we weren't permitted to socialize.
+I've always felt a great deal of guilt running from Nightcaller Temple and leaving my friends to die. I'll never forgive myself for that.	I've always felt a great deal of guilt running from Nightcaller Temple and leaving my friends to die. I'll never forgive myself for that.
+After running from Nightcaller Temple, I wandered Skyrim for years until I was taken in by a priest of Mara who lived in Morthal.	After running from Nightcaller Temple, I wandered Skyrim for years until I was taken in by a priest of Mara who lived in Morthal.
+Finding Mara was the greatest moment of my life. I'll never forget the warmth that spread through my heart when we embraced.	Finding Mara was the greatest moment of my life. I'll never forget the warmth that spread through my heart when we embraced.
+It was a bit difficult to come to the ways of Mara at first, but my fellow priests were kind and quite patient with me.	It was a bit difficult to come to the ways of Mara at first, but my fellow priests were kind and quite patient with me.
+I've never admitted this before, but I've killed more than I care to admit. I'll just leave it at that.	I've never admitted this before, but I've killed more than I care to admit. I'll just leave it at that.
+My parents are long dead, but they lived wonderful lives... I have no sad stories to tell about them. Perhaps one day I'll visit their resting place.	My parents are long dead, but they lived wonderful lives... I have no sad stories to tell about them. Perhaps one day I'll visit their resting place.
+I've been enjoying this journey with you. Not for the wealth we've accumulated, but just being carry Mara's will to every corner of Skyrim.	I've been enjoying this journey with you. Not for the wealth we've accumulated, but just being carry Mara's will to every corner of Skyrim.
+It's wonderful to be able to sleep soundly, don't you think?	It's wonderful to be able to sleep soundly, don't you think?
+I can't imagine what happened to the dwarves. How could a race with the capability to build a place like this simply vanish?	I can't imagine what happened to the dwarves. How could a race with the capability to build a place like this simply vanish?
+I've never been inside a dwarven ruin. They are simply astounding.	I've never been inside a dwarven ruin. They are simply astounding.
+Did you hear that? A metal on stone sound... hmmm, perhaps it was nothing.	Did you hear that? A metal on stone sound... hmmm, perhaps it was nothing.
+This place could be massive... very easy to get lost. We have to be careful not to lose our way.	This place could be massive... very easy to get lost. We have to be careful not to lose our way.
+What a marvel of engineering. The ancient Nords were ingenious builders.	What a marvel of engineering. The ancient Nords were ingenious builders.
+Ugh, this place... horrible.	Ugh, this place... horrible.
+Watch yourself, these Nordic ruins are notorious for their traps.	Watch yourself, these Nordic ruins are notorious for their traps.
+These ruins are old, maybe a thousand years or more.	These ruins are old, maybe a thousand years or more.
+Bandits are desperate men. They have nothing to lose, and they fight like it.	Bandits are desperate men. They have nothing to lose, and they fight like it.
+Most bandits are cowards. These seem to be braver than most.	Most bandits are cowards. These seem to be braver than most.
+Fighting draugr is as much about controlling your fear as anything else.	Fighting draugr is as much about controlling your fear as anything else.
+Draugr are slow and clumsy. Hardly a challenge for a man like me.	Draugr are slow and clumsy. Hardly a challenge for a man like me.
+You can easily break a blade on the metal skin of a Dwemer construct.	You can easily break a blade on the metal skin of a Dwemer construct.
+I would find the Dwemers' mechanical guardians fascinating if they didn't try to kill everything on sight.	I would find the Dwemers' mechanical guardians fascinating if they didn't try to kill everything on sight.
+This smell of dank earth and worm-eaten wood is going to make me lose my last meal.	This smell of dank earth and worm-eaten wood is going to make me lose my last meal.
+How pathetic, being forced to eke out a miserable existence in a place like this.	How pathetic, being forced to eke out a miserable existence in a place like this.
+Just look at this place. Is this what passes for a fort in Skyrim?	Just look at this place. Is this what passes for a fort in Skyrim?
+The sooner we can get out of this filth-pit, the better.	The sooner we can get out of this filth-pit, the better.
+These timber supports are rotted through. It's a wonder this place is still standing.	These timber supports are rotted through. It's a wonder this place is still standing.
+Check every crate, chest and barrel you see. Who knows, maybe a few of them have something valuable inside.	Check every crate, chest and barrel you see. Who knows, maybe a few of them have something valuable inside.
+Did you bring a torch? These old forts can get pretty dark inside.	Did you bring a torch? These old forts can get pretty dark inside.
+There are forts like this all over Skyrim. The Imperials abandoned most of them a long time ago.	There are forts like this all over Skyrim. The Imperials abandoned most of them a long time ago.
+There is no greater madness than those who seek to become vampires. That's a dark bargain if there ever was one.	There is no greater madness than those who seek to become vampires. That's a dark bargain if there ever was one.
+These wizards are mad beyond reason. They understand only violence.	These wizards are mad beyond reason. They understand only violence.
+What some call devotion to the dark arts, I call foolishness.	What some call devotion to the dark arts, I call foolishness.
+These Forsworn don't even have the decency to dress right.	These Forsworn don't even have the decency to dress right.
+Take extra care you don't hit your head on a low-hanging bit of stone.	Take extra care you don't hit your head on a low-hanging bit of stone.
+Mind your step. I think I spied a patch of ice on the floor.	Mind your step. I think I spied a patch of ice on the floor.
+Don't go stopping for a nap. If you fall asleep in this place, you'll never wake up.	Don't go stopping for a nap. If you fall asleep in this place, you'll never wake up.
+Are you sure you can find your way? It would be easy to get lost in here.	Are you sure you can find your way? It would be easy to get lost in here.
+This cold is unbearable. It's all I can do not to shiver until my teeth rattle.	This cold is unbearable. It's all I can do not to shiver until my teeth rattle.
+Would it be foolish to stop for a while and light a fire? I suppose it would.	Would it be foolish to stop for a while and light a fire? I suppose it would.
+Gods willing, we'll find a chest full of gold in one of these chambers.	Gods willing, we'll find a chest full of gold in one of these chambers.
+At times like this, I truly appreciate the joys of a warm fire and a stiff drink.	At times like this, I truly appreciate the joys of a warm fire and a stiff drink.
+Had they placed their faith in magic instead of machinery, the Dwemer might still be around.	Had they placed their faith in magic instead of machinery, the Dwemer might still be around.
+A living Dwemer was once discovered in Morrowind. Can you imagine it, being the last surviving member of your race?	A living Dwemer was once discovered in Morrowind. Can you imagine it, being the last surviving member of your race?
+I should bring some of these Dwemer artifacts to the Arcane University in Cyrodiil for study.	I should bring some of these Dwemer artifacts to the Arcane University in Cyrodiil for study.
+I wonder what keeps these machines working so long after their masters disappeared.	I wonder what keeps these machines working so long after their masters disappeared.
+The Dwemer created so many wondrous machines, and yet nobody ever followed in their footsteps. Why is that, I wonder?	The Dwemer created so many wondrous machines, and yet nobody ever followed in their footsteps. Why is that, I wonder?
+Among other things, the Dwemer were expert trap-makers. Watch the floor for tripwires and false plates.	Among other things, the Dwemer were expert trap-makers. Watch the floor for tripwires and false plates.
+I've half a mind to dismantle one of these Dwemer machines. I'd like to see how it works.	I've half a mind to dismantle one of these Dwemer machines. I'd like to see how it works.
+I suppose the warmth in this place comes from all the hot steam vents.	I suppose the warmth in this place comes from all the hot steam vents.
+If these ruins frighten you, take comfort in the knowledge that I am here.	If these ruins frighten you, take comfort in the knowledge that I am here.
+Do try not to set off any traps, will you?	Do try not to set off any traps, will you?
+I suppose you intend to carry off every item of value in these ruins.	I suppose you intend to carry off every item of value in these ruins.
+These ruins might be interesting if I wasn't already an expert on Nordic history.	These ruins might be interesting if I wasn't already an expert on Nordic history.
+Remember to check behind you every once in a while. Who knows what might try to sneak up on us.	Remember to check behind you every once in a while. Who knows what might try to sneak up on us.
+Keep your eyes open for traps. Old ruins like this are usually filled with them.	Keep your eyes open for traps. Old ruins like this are usually filled with them.
+The ancient Nords were a savage people, but they built some remarkable crypts and temples.	The ancient Nords were a savage people, but they built some remarkable crypts and temples.
+There's a lot of history in a place like that. I'll bet these walls could tell some amazing stories.	There's a lot of history in a place like that. I'll bet these walls could tell some amazing stories.
+Are you sure you wouldn't rather explore, say, a nice tavern?	Are you sure you wouldn't rather explore, say, a nice tavern?
+Let's try not to make too much noise. I've heard that cave-ins can start that way.	Let's try not to make too much noise. I've heard that cave-ins can start that way.
+I wonder what they were mining down here.	I wonder what they were mining down here.
+Let's hope the miners didn't unearth anything besides precious stones, if you take my meaning.	Let's hope the miners didn't unearth anything besides precious stones, if you take my meaning.
+Not for all the gold in Skyrim would I spend my life working in these tunnels.	Not for all the gold in Skyrim would I spend my life working in these tunnels.
+I've heard that miners sometimes die from poisonous gases trapped beneath the ground.	I've heard that miners sometimes die from poisonous gases trapped beneath the ground.
+I'm already looking forward to getting back above ground.	I'm already looking forward to getting back above ground.
+You know what I miss the most right now? Fresh air.	You know what I miss the most right now? Fresh air.
+Outlaws and brigands are the lowest of the low. They prey on their own countrymen for profit.	Outlaws and brigands are the lowest of the low. They prey on their own countrymen for profit.
+I hope that when I die, I don't end up as a shambling corpse.	I hope that when I die, I don't end up as a shambling corpse.
+Just look at this place. I've seen better workmanship from Nord children only ten winters old.	Just look at this place. I've seen better workmanship from Nord children only ten winters old.
+So this is what passes for Imperial craftsmanship. Try not to sneeze, or you might bring the whole fort down.	So this is what passes for Imperial craftsmanship. Try not to sneeze, or you might bring the whole fort down.
+What is that stench? Rotting wood, perhaps? That can't be good.	What is that stench? Rotting wood, perhaps? That can't be good.
+You'd have to be pretty desperate to want to make a home in this dank hole.	You'd have to be pretty desperate to want to make a home in this dank hole.
+It isn't just your blood that a vampire wants, it's your mortal soul.	It isn't just your blood that a vampire wants, it's your mortal soul.
+Wizards. Why is it always wizards.	Wizards. Why is it always wizards.
+The Forsworn are as wild as wolves. Practice those old magics, so some folk say.	The Forsworn are as wild as wolves. Practice those old magics, so some folk say.
+There are strange echoes in these caves. Keep you eyes open.	There are strange echoes in these caves. Keep you eyes open.
+If a man can't feel at home in a freezing cave, then he isn't truly a Nord.	If a man can't feel at home in a freezing cave, then he isn't truly a Nord.
+I have to admit, I admire your courage. Most folk in Skyrim wouldn't go near a place like this.	I have to admit, I admire your courage. Most folk in Skyrim wouldn't go near a place like this.
+When I was a boy, my friends and I used to play "seek the wumpus" in caves much like this.	When I was a boy, my friends and I used to play "seek the wumpus" in caves much like this.
+Scholars say the Dwemer were an advanced culture. Ha! The Nords outlasted their entire race. So much for being advanced.	Scholars say the Dwemer were an advanced culture. Ha! The Nords outlasted their entire race. So much for being advanced.
+I wonder why the Dwemer came to Skyrim. Why did they build this place? I suppose we'll never know.	I wonder why the Dwemer came to Skyrim. Why did they build this place? I suppose we'll never know.
+Do these steel walls and strange Dwemer devices make you uneasy? Perhaps it's just me.	Do these steel walls and strange Dwemer devices make you uneasy? Perhaps it's just me.
+I've heard that you can sell Dwemer artifacts on the black market down in Cyrodiil. They fetch a handsome price, too.	I've heard that you can sell Dwemer artifacts on the black market down in Cyrodiil. They fetch a handsome price, too.
+Look at this craftsmanship! These old halls fill some folk with dread, but as a Nord, they fill me with pride.	Look at this craftsmanship! These old halls fill some folk with dread, but as a Nord, they fill me with pride.
+We're bound to find some gold in these ruins, but out of respect, let's leave a few coins for the dead.	We're bound to find some gold in these ruins, but out of respect, let's leave a few coins for the dead.
+It's strange to think that some of my own ancestors might be buried in here.	It's strange to think that some of my own ancestors might be buried in here.
+Plunder these ruins at your peril, friend. The spirits of the dead won't look kindly upon it.	Plunder these ruins at your peril, friend. The spirits of the dead won't look kindly upon it.
+It seems warmer down here than it was outside.	It seems warmer down here than it was outside.
+It takes uncommon strength to work the mines in Skyrim. The earth here is cold and hard, like the heart of a Nord.	It takes uncommon strength to work the mines in Skyrim. The earth here is cold and hard, like the heart of a Nord.
+There's an old maid's tale that says our ancestors dug these mines with their bare hands.	There's an old maid's tale that says our ancestors dug these mines with their bare hands.
+I've half a mind to grab a pickaxe and start digging. Never know what you might find.	I've half a mind to grab a pickaxe and start digging. Never know what you might find.
+I hate bandits and thieves. Men like these raid our town every year.	I hate bandits and thieves. Men like these raid our town every year.
+These walking devices are strange yet amazing. What magic powers them?	These walking devices are strange yet amazing. What magic powers them?
+The Jarls never want to pay to keep the forts. They just keep slipping further into ruin.	The Jarls never want to pay to keep the forts. They just keep slipping further into ruin.
+I wonder what great battles were fought here?	I wonder what great battles were fought here?
+Do you think Tiber Septim ever fought here?	Do you think Tiber Septim ever fought here?
+I can see why they built the fort here. A small force could control most of the nearby land.	I can see why they built the fort here. A small force could control most of the nearby land.
+I don't like wizards and their spells. Give me an axe any day.	I don't like wizards and their spells. Give me an axe any day.
+The Forsworn are strange men. They fight to reclaim Markarth, but they live like savages.	The Forsworn are strange men. They fight to reclaim Markarth, but they live like savages.
+Caves sounded more exciting in the bard's songs.	Caves sounded more exciting in the bard's songs.
+It's kind of dark in here.	It's kind of dark in here.
+How deep is this cave?	How deep is this cave?
+It feels like a whole mountain of rock is above  us.	It feels like a whole mountain of rock is above  us.
+This place is amazing! It's hard to believe that mortal hands built them.	This place is amazing! It's hard to believe that mortal hands built them.
+What do you think these devices were for?	What do you think these devices were for?
+The stories don't say why the dwarves disappeared. I wonder if their machines turned on them.	The stories don't say why the dwarves disappeared. I wonder if their machines turned on them.
+It's amazing this place is so well preserved. There isn't even a hint of rust.	It's amazing this place is so well preserved. There isn't even a hint of rust.
+Never knew a place could be so ancient. I bet it's over a thousand years old.	Never knew a place could be so ancient. I bet it's over a thousand years old.
+Wonder if any of my ancestors ever walked these halls?	Wonder if any of my ancestors ever walked these halls?
+Everything in here seems to be about death. Burial urns, crypts, funeral shrouds. It's a bit depressing.	Everything in here seems to be about death. Burial urns, crypts, funeral shrouds. It's a bit depressing.
+I wonder what the ancient nords used this place for?	I wonder what the ancient nords used this place for?
+Hard to believe people actually have to work in places like this.	Hard to believe people actually have to work in places like this.
+Wonder what they mine from these walls.	Wonder what they mine from these walls.
+I'll take a sword or mace over a pick axe any day.	I'll take a sword or mace over a pick axe any day.
+Do you think we'll find gold nuggets in here?	Do you think we'll find gold nuggets in here?
