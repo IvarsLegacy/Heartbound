@@ -50,7 +50,7 @@ namespace HB
 			auto check = [&](bool ok, const std::string& what) { spdlog::info("TEST {} {}", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; };
 			spdlog::info("TEST ===== Heartbound self-test start =====");
 			RE::FormID nearest = 0;
-			if (withScene == 11 || withScene == 12 || withScene == 13) {   // main game: wait until the save is really loaded and people stand around
+			if (withScene == 11 || withScene == 12 || withScene == 13 || withScene == 15) {   // main game: wait until the save is really loaded and people stand around
 				for (int i = 0; i < 420; ++i) {
 					bool ready = false;
 					Main([&] {
@@ -180,6 +180,53 @@ namespace HB
 				spdlog::default_logger()->flush();
 				running = false;
 				return;
+			}
+			if (withScene == 15) {   // (1.4, Nexus) OStim's own key: Heartbound keeps out of the scene and leaves OStim's free camera setting alone
+				RE::FormID who = 0;
+				Main([&] {   // the closest bond nearby: a kiss must make sense with {him}
+					float best = -1;
+					std::scoped_lock l(Lock());
+					for (auto a : AI::NearbyActors(1500.0f)) if (auto r = FindRel(a->GetFormID()); r && r->aff > best && !a->IsPlayerTeammate()) { best = r->aff; who = a->GetFormID(); }
+					if (!who) who = nearest;
+				});
+				check(who != 0, "ostim cam: someone nearby");
+				auto dh = RE::TESDataHandler::GetSingleton();
+				auto fc = dh->LookupForm<RE::TESGlobal>(0xDDE, "OStim.esp");
+				auto sel = dh->LookupForm<RE::TESGlobal>(0xDA7, "OStim.esp");
+				const float old = fc ? fc->value : -1.0f, oldSel = sel ? sel->value : -1.0f;
+				// OStim's own questions at the start of a scene ("who else joins?", "dom or sub?") - a player answers them, the test has them off
+				std::vector<std::pair<RE::TESGlobal*, float>> asks;
+				for (RE::FormID q : { 0xE45u, 0xDF3u, 0xDF4u, 0xDF5u }) if (auto g = dh->LookupForm<RE::TESGlobal>(q, "OStim.esp")) asks.push_back({ g, g->value });
+				auto fcv = [&] { float v = -1; Main([&] { v = fc ? fc->value : -1.0f; }); return v; };
+				RE::NiPoint3 p0{};
+				Main([&] {
+					if (sel) sel->value = 0;   // no furniture question in the test (put back below)
+					for (auto& [g, v] : asks) g->value = 0;
+					if (fc) fc->value = 0;     // a player who switched OStim's free camera off
+					SendEvent("HB_Test", "stop_ostim", 0, nullptr);
+				});
+				Sleep(5.0);
+				Main([&] { p0 = RE::PlayerCharacter::GetSingleton()->GetPosition(); if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) SendEvent("HB_Test", "foreign_scene", 0, a); });
+				Sleep(4.0);
+				const bool inScene = UI::inScene;
+				const float during = fcv();
+				Sleep(8.0);
+				check(inScene, "ostim cam: the foreign scene runs (OStim's key)");
+				check(during == 0.0f, "ostim cam: OStim's free camera stays off in the foreign scene (" + std::to_string(during) + ")");
+				Sleep(5.0);
+				// our own scene: free camera on for it - and back off after
+				Main([&] { if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) SendEvent("HB_Prompt", "kiss:a", 0, a); });
+				float ours = -1; bool sawScene = false;
+				for (int i = 0; i < 40; ++i) { Sleep(1.0); if (UI::inScene) { sawScene = true; ours = fcv(); break; } }
+				check(sawScene, "ostim cam: our kiss started");
+				check(ours == 1.0f, "ostim cam: free camera on during our own scene (" + std::to_string(ours) + ")");
+				for (int i = 0; i < 40 && UI::inScene; ++i) Sleep(1.0);
+				Main([&] { SendEvent("HB_Test", "stop_ostim", 0, nullptr); });
+				Sleep(5.0);
+				const float after = fcv();
+				check(after == 0.0f, "ostim cam: your setting back after our scene (" + std::to_string(after) + ")");
+				Main([&] { if (fc && old >= 0) fc->value = old; if (sel && oldSel >= 0) sel->value = oldSel; for (auto& [g, v] : asks) g->value = v; });
+				spdlog::info("TEST ===== Heartbound self-test end (ostim cam) - {} failed =====", fails);
 			}
 			if (withScene == 14) {   // (1.4, Nexus) a date: you wait at the meeting place, she is stuck elsewhere - she is brought over; if she still does not come, it is not your fault
 				RE::FormID who = 0; Rel keep{}; bool had = false; RE::FormID door = 0;

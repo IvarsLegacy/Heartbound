@@ -63,6 +63,7 @@ Function QuietOStim(Actor npc)
 EndFunction
 
 Function RestoreOStim()
+	RestoreFreeCam()   ; (1.4) everywhere OStim's settings go back (scene end, failed start, load, uninstall)
 	if !ostimQuiet
 		return
 	endif
@@ -140,7 +141,7 @@ Function Init()
 	endif
 	; a save made during one of our scenes kept OStim's settings changed (1.0 also forced the player's role): put the
 	; player's own OStim settings back the moment the game loads - this also repairs saves already affected
-	if ostimQuiet && !OActor.IsInOStim(player)
+	if (ostimQuiet || freeCamSaved >= 0.0) && !OActor.IsInOStim(player)
 		RestoreOStim()
 		HB_Core.TestReport("ostim settings restored after load")
 	endif
@@ -1882,6 +1883,10 @@ Event OnOStimStart(string asEvent, string asJson, float afThread, Form akSender)
 		endif
 		i += 1
 	endwhile
+	if ourKind == "" || afThread as int != ourThread
+		HB_Core.TestReport("camera: not our scene - OStim's own")   ; (1.4, Nexus) OStim's key, other mods: Heartbound keeps out
+		return
+	endif
 	int cam = HB_Core.GetSetting("camDefault")
 	if cam == 0
 		return   ; OStim's own camera
@@ -2127,12 +2132,31 @@ GlobalVariable Function OStimGlobal(int id)
 	return Game.GetFormFromFile(id, "OStim.esp") as GlobalVariable
 EndFunction
 
+; (1.4, Nexus) OStim's "use free camera" is the player's own OStim setting: Heartbound turns it on for its own scene only
+; and puts the player's value back when the scene ends. Before, it stayed on for good - also in scenes started with
+; OStim's key, where a player who had switched it off got the actors moved away (under the map outside).
+float freeCamSaved = -1.0
 Function ApplyCameraDefault()
 	int cam = HB_Core.GetSetting("camDefault")
 	GlobalVariable useFree = OStimGlobal(0xDDE)
 	if useFree && (cam == 1 || cam == 2)
+		if freeCamSaved < 0.0
+			freeCamSaved = useFree.GetValue()
+		endif
 		useFree.SetValue(1.0)
 	endif
+EndFunction
+
+Function RestoreFreeCam()
+	if freeCamSaved < 0.0
+		return
+	endif
+	GlobalVariable useFree = OStimGlobal(0xDDE)
+	if useFree
+		useFree.SetValue(freeCamSaved)
+	endif
+	HB_Core.TestReport("ostim free camera back to " + freeCamSaved)
+	freeCamSaved = -1.0
 EndFunction
 
 Function SetPov(bool pov)
@@ -2679,6 +2703,33 @@ Event OnHBTest(string asEvent, string asArg, float afNum, Form akSender)
 	endif
 	if asArg == "helmet_check"
 		Rep("helmet now: player " + player.GetWornForm(0x1) + " / " + player.GetWornForm(0x2) + " | npc " + npc.GetWornForm(0x1) + " / " + npc.GetWornForm(0x2))
+		return
+	endif
+	if asArg == "freecam_set"   ; (1.4) self-test: OStim's "use free camera" as a player may have it
+		OStimGlobal(0xDDE).SetValue(afNum)
+		HB_Core.TestReport("freecam set " + OStimGlobal(0xDDE).GetValue())
+		return
+	endif
+	if asArg == "freecam_get"
+		HB_Core.TestReport("freecam now " + OStimGlobal(0xDDE).GetValue())
+		return
+	endif
+	if asArg == "foreign_scene" && npc   ; (1.4) self-test: a scene like OStim's own key starts it - not ours
+		float px = player.GetPositionX()
+		float py = player.GetPositionY()
+		float pz = player.GetPositionZ()
+		Actor[] acts = new Actor[2]
+		acts[0] = player
+		acts[1] = npc
+		int b = OThreadBuilder.Create(acts)
+		OThreadBuilder.NoFurniture(b)
+		int tid = OThreadBuilder.Start(b)
+		Utility.Wait(8.0)
+		float dp = Math.Sqrt((player.GetPositionX() - px) * (player.GetPositionX() - px) + (player.GetPositionY() - py) * (player.GetPositionY() - py) + (player.GetPositionZ() - pz) * (player.GetPositionZ() - pz))
+		HB_Core.TestReport("foreign scene thread " + tid + " in " + OActor.IsInOStim(player) + " player moved " + (dp as int) + " z " + ((player.GetPositionZ() - pz) as int) + " npc at " + (npc.GetDistance(player) as int) + " freecam " + OStimGlobal(0xDDE).GetValue())
+		if tid >= 0
+			OThread.Stop(tid)
+		endif
 		return
 	endif
 	if asArg == "stop_ostim"   ; (1.4) self-test: end a scene another mod started
