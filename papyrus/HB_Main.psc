@@ -543,6 +543,9 @@ Event OnHBInit(string asEvent, string asAction, float afNum, Form akSender)
 	elseif asAction == "meet_release"
 		ReleaseMeeting(npc)
 		return
+	elseif asAction == "meet_fetch"
+		FetchToMeeting(npc, afNum as int)
+		return
 	endif
 	if !npc
 		HB_Core.SetBusy(false)
@@ -2578,6 +2581,28 @@ ObjectReference Function MeetingFurniture(Actor npc)
 		return spot
 	endif
 	return ChooseFurniture(npc)
+EndFunction
+
+; (1.4, Nexus) you wait at the meeting place, she is stuck somewhere (no way out, another cell): she comes over - out of your sight
+Function FetchToMeeting(Actor npc, int type)
+	if !npc || npc.IsDead() || npc.IsInCombat()
+		return
+	endif
+	npc.SetDontMove(false)
+	if type == 1
+		; her home: she comes in behind you, as if from the next room
+		float ang = player.GetAngleZ()
+		npc.MoveTo(player, -350.0 * Math.Sin(ang), -350.0 * Math.Cos(ang), 0.0)
+	else
+		ObjectReference spot = HB_Core.GetMeetingSpot()
+		if !spot
+			return
+		endif
+		npc.MoveTo(spot, 120.0, 0.0, 0.0)
+		SetDateMode(1, spot)
+	endif
+	npc.EvaluatePackage()
+	HB_Core.TestReport("date: fetched, distance " + npc.GetDistance(player))
 EndFunction
 
 Function ReleaseMeeting(Actor npc)

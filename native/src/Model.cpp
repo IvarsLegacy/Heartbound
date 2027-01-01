@@ -3045,6 +3045,7 @@ namespace HB
 			if (auto tp = spot->extraList.GetByType<RE::ExtraTeleport>(); tp && tp->teleportData) {
 				auto other = tp->teleportData->linkedDoor.get();
 				auto oc = other ? other->GetParentCell() : nullptr;
+				if (oc && type == kRdvHome) g_rdv.homeCell = oc->GetFormID();
 				dest = oc ? std::string(oc->GetFullName()) + fmt::format(" ({:08X})", oc->GetFormID()) : "?";
 			}
 		}
@@ -3068,6 +3069,14 @@ namespace HB
 		auto a = RE::TESForm::LookupByID<RE::Actor>(g_rdv.actor);
 		const double now = Now();
 		if (!a || a->IsDead()) { g_rdv = {}; return; }
+		if (now > g_rdv.end && !g_rdv.met && g_rdv.playerCame) {
+			// (1.4, Nexus) you were there and waited - she did not make it. That is not you standing {him} up.
+			spdlog::info("meeting: {} did not make it, you were there (came at {:.4f}, fetched {}) - no blame", Name(a), g_rdv.cameAt, g_rdv.fetched);
+			Toast(Fill("{n} could not make it to your date. {He} is sorry - it was not your fault.", a), 2);
+			SendEvent("HB_Initiative", "meet_release", 0, a);
+			g_rdv = {};
+			return;
+		}
 		if (now > g_rdv.end && !g_rdv.met) {
 			Rel& r = GetRel(a);
 			Add(r.aff, -12); Add(r.trust, -15); Add(r.desire, -15);
@@ -3095,13 +3104,38 @@ namespace HB
 					a->GetParentCell() == player->GetParentCell(), a->Is3DLoaded(), a->GetPosition().GetDistance(player->GetPosition()));
 			}
 		}
+		if (g_rdv.prepared && !g_rdv.met && now >= g_rdv.start - 0.25 / 24.0) {
+			// (1.4, Nexus) are you at the meeting place? Then a no-show is hers - and if she is stuck somewhere, she is brought over once, unseen
+			bool here = false;
+			if (g_rdv.type == kRdvHome) {
+				auto pc = player->GetParentCell();
+				here = g_rdv.homeCell ? (pc && pc->GetFormID() == g_rdv.homeCell) :
+				                        (player->GetWorldspace() && player->GetWorldspace()->GetFormID() == g_rdv.worldOrCell && player->GetPosition().GetDistance({ g_rdv.x, g_rdv.y, g_rdv.z }) < 700.0f);
+			} else {
+				auto ws = player->GetWorldspace();
+				const RE::FormID where = ws ? ws->GetFormID() : (player->GetParentCell() ? player->GetParentCell()->GetFormID() : 0);
+				here = where == g_rdv.worldOrCell && player->GetPosition().GetDistance({ g_rdv.x, g_rdv.y, g_rdv.z }) < 700.0f;
+			}
+			if (here && now >= g_rdv.start) {
+				if (!g_rdv.playerCame) { g_rdv.playerCame = true; g_rdv.cameAt = now; spdlog::info("meeting: you are at the meeting place ({:.4f})", now); }
+				const bool closeBy = a->Is3DLoaded() && a->GetParentCell() == player->GetParentCell() && a->GetPosition().GetDistance(player->GetPosition()) < 1500.0f;
+				if (!g_rdv.fetched && !closeBy && now - g_rdv.cameAt > 0.25 / 24.0 && !AI::busy) {
+					g_rdv.fetched = true;
+					spdlog::info("meeting: {} is not coming (loaded {} same cell {}) - brought over", Name(a), a->Is3DLoaded(), a->GetParentCell() == player->GetParentCell());
+					SendEvent("HB_Initiative", "meet_fetch", static_cast<float>(g_rdv.type), a);
+					return;
+				}
+			}
+		}
 		if (g_rdv.prepared && !g_rdv.met && now >= g_rdv.start - 0.25 / 24.0 && !AI::busy) {
 			bool arrived = false;
 			if (g_rdv.type == kRdvHome) {
-				arrived = a->Is3DLoaded() && a->GetParentCell() == player->GetParentCell() && a->GetPosition().GetDistance(player->GetPosition()) < 900.0f;
+				arrived = a->Is3DLoaded() && a->GetParentCell() == player->GetParentCell() && a->GetPosition().GetDistance(player->GetPosition()) < (g_rdv.fetched ? 1600.0f : 900.0f);
 			} else {
 				const RE::NiPoint3 spot{ g_rdv.x, g_rdv.y, g_rdv.z };
-				arrived = player->GetPosition().GetDistance(spot) < 500.0f && a->Is3DLoaded() && a->GetPosition().GetDistance(player->GetPosition()) < 900.0f;
+				// (1.4) brought over (she was stuck): the spot may be a little off where she can stand - she walks up to you anyway (meet_arrived)
+				arrived = player->GetPosition().GetDistance(spot) < (g_rdv.fetched ? 700.0f : 500.0f) && a->Is3DLoaded() &&
+				          a->GetPosition().GetDistance(player->GetPosition()) < (g_rdv.fetched ? 1600.0f : 900.0f);
 			}
 			if (arrived) {
 				g_rdv.met = true;
@@ -3450,11 +3484,13 @@ namespace HB
 				s->ReadRecordData(sz);
 				std::vector<char> buf(sz);
 				s->ReadRecordData(buf.data(), sz);
+				g_rdv = {};   // (1.4) an older save has a shorter record: the new fields start empty
 				std::memcpy(&g_rdv, buf.data(), std::min<std::size_t>(sz, sizeof(Rendezvous)));
 				RE::FormID nid = 0;
 				if (g_rdv.actor && s->ResolveFormID(g_rdv.actor, nid)) g_rdv.actor = nid; else g_rdv = {};
 				if (g_rdv.spot && s->ResolveFormID(g_rdv.spot, nid)) g_rdv.spot = nid;
 				if (g_rdv.worldOrCell && s->ResolveFormID(g_rdv.worldOrCell, nid)) g_rdv.worldOrCell = nid;
+				if (g_rdv.homeCell && s->ResolveFormID(g_rdv.homeCell, nid)) g_rdv.homeCell = nid;
 				s->ReadRecordData(g_imported);
 			} else if (type == 'HBOF') {
 				std::uint8_t off = 0; s->ReadRecordData(off); g_off = off != 0;

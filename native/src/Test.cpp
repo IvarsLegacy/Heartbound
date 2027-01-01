@@ -181,6 +181,67 @@ namespace HB
 				running = false;
 				return;
 			}
+			if (withScene == 14) {   // (1.4, Nexus) a date: you wait at the meeting place, she is stuck elsewhere - she is brought over; if she still does not come, it is not your fault
+				RE::FormID who = 0; Rel keep{}; bool had = false; RE::FormID door = 0;
+				Main([&] {
+					auto p = RE::PlayerCharacter::GetSingleton();
+					for (auto a : AI::NearbyActors(1500.0f)) if (a != p && !a->IsPlayerTeammate() && IsRomanceable(a)) { who = a->GetFormID(); break; }
+					if (auto c = p->GetParentCell()) c->ForEachReference([&](RE::TESObjectREFR* r) {
+						if (auto tp = r->extraList.GetByType<RE::ExtraTeleport>(); tp && tp->teleportData && tp->teleportData->linkedDoor.get()) { door = tp->teleportData->linkedDoor.get()->GetFormID(); return RE::BSContainer::ForEachResult::kStop; }
+						return RE::BSContainer::ForEachResult::kContinue; });
+					std::scoped_lock l(Lock());
+					if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) { if (auto r = FindRel(who)) { keep = *r; had = true; } GetRel(a); }
+				});
+				check(who != 0 && door != 0, "date: someone who can date, and a door out of here");
+				auto setup = [&](bool fetched, bool atSpot, double endIn, bool stuck = false) {
+					Main([&] {
+						auto p = RE::PlayerCharacter::GetSingleton(); auto a = RE::TESForm::LookupByID<RE::Actor>(who);
+						auto d = RE::TESForm::LookupByID<RE::TESObjectREFR>(door);
+						if (a && d) a->MoveTo(d);   // she is outside, behind a door - as if she could not find her way
+						if (a) a->EnableAI(!stuck);   // stuck for real: she cannot come back by herself
+						std::scoped_lock l(Lock());
+						g_rdv = {};
+						g_rdv.actor = who; g_rdv.type = kRdvOutside; g_rdv.spot = 0x14;   // the meeting place: where you stand
+						const auto pp = p->GetPosition();
+						g_rdv.x = pp.x + (atSpot ? 0.0f : 50000.0f); g_rdv.y = pp.y; g_rdv.z = pp.z;
+						g_rdv.worldOrCell = p->GetParentCell() ? p->GetParentCell()->GetFormID() : 0;
+						g_rdv.start = Now() - 0.5 / 24.0; g_rdv.end = Now() + endIn;
+						g_rdv.active = true; g_rdv.prepared = true; g_rdv.fetched = fetched;
+					});
+				};
+				auto rel = [&](int& stood) { Main([&] { std::scoped_lock l(Lock()); auto r = FindRel(who); stood = r ? r->stoodUp : -1; }); };
+				// 1) she is stuck: you wait - after a quarter of an hour she is brought over and the date begins
+				setup(false, true, 2.0 / 24.0);
+				bool came = false, fetched = false, met = false;
+				for (int i = 0; i < 120 && !met; ++i) { Sleep(1.0); Main([&] { std::scoped_lock l(Lock()); came = g_rdv.playerCame; fetched = g_rdv.fetched; met = g_rdv.met; if (came && !fetched && g_rdv.cameAt > 0) g_rdv.cameAt = Now() - 0.3 / 24.0; }); }
+				check(came, "date: you are at the meeting place");
+				check(fetched, "date: she was stuck and was brought over");
+				check(met, "date: she arrived, the date begins");
+				Sleep(4.0);
+				Main([&] { SendEvent("HB_Test", "stop_ostim", 0, nullptr); if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) SendEvent("HB_Initiative", "meet_release", 0, a); std::scoped_lock l(Lock()); g_rdv = {}; AI::SetBusy(false); });
+				Sleep(4.0);
+				// 2) she still does not come (even after being sent): you were there - no blame
+				Main([&] { std::scoped_lock l(Lock()); g_rdv = {}; AI::SetBusy(false); });
+				int s0 = 0, s1 = 0; rel(s0);
+				setup(true, true, 0.08 / 24.0, true);
+				bool met2 = false, over2 = false;
+				for (int i = 0; i < 60; ++i) { Sleep(1.0); bool on = true; Main([&] { std::scoped_lock l(Lock()); on = g_rdv.active; met2 = met2 || g_rdv.met; }); if (!on) { over2 = true; break; } }
+				check(!met2 && over2, "date: she really could not come, and the date ran out");
+				rel(s1);
+				check(s1 == s0, "date: she did not come, you waited - not counted as standing her up (" + std::to_string(s0) + " -> " + std::to_string(s1) + ")");
+				// 3) you were not there: that is still standing her up
+				setup(true, false, 0.08 / 24.0, true);
+				for (int i = 0; i < 60; ++i) { Sleep(1.0); bool on = true; Main([&] { std::scoped_lock l(Lock()); on = g_rdv.active; }); if (!on) break; }
+				rel(s1);
+				check(s1 == s0 + 1, "date: you did not come - she was stood up (" + std::to_string(s0) + " -> " + std::to_string(s1) + ")");
+				Main([&] {
+					std::scoped_lock l(Lock());
+					if (auto r = FindRel(who)) *r = had ? keep : Rel{};   // test copy, never saved
+					g_rdv = {}; AI::SetBusy(false);
+					if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) a->EnableAI(true);
+				});
+				spdlog::info("TEST ===== Heartbound self-test end (date) - {} failed =====", fails);
+			}
 			if (withScene == 13) {   // (1.5) the partner leads the scene by nature and mood (main game, OStim)
 				const RE::FormID who = nearest;
 				check(who != 0, "lead: someone nearby");

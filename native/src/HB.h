@@ -262,6 +262,11 @@ namespace HB
 		bool met = false;
 		bool affair = false;
 		char place[96] = {};
+		// (1.4) she may not make it (no way out of where she was): you came, so it is not your fault
+		bool playerCame = false;     // you were at the spot during the window
+		bool fetched = false;        // she was brought over once, unseen
+		RE::FormID homeCell = 0;     // her home's interior (date at home)
+		double cameAt = -1.0;
 	};
 	static_assert(std::is_trivially_copyable_v<Rendezvous>);
 
