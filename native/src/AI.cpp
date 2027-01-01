@@ -464,12 +464,14 @@ namespace HB::AI
 		} else if (wasInCombat) {
 			for (auto id : combatMates)
 				if (Rel* r = FindRel(id)) { r->trust = std::min(100.0f, r->trust + 2.0f); r->aff = std::min(100.0f, r->aff + 1.0f); if (auto ca = RE::TESForm::LookupByID<RE::Actor>(id)) AddSpark(ca, *r, 1.0f); }
-			if (minHealth < 0.35f && !busy) {
+			// (1.4) Nexus: a follower with initiative switched off still came running and hugged you after a hard fight -
+			// this worried hug is initiative too: the switch in Settings and on {his} page both count
+			if (minHealth < 0.35f && !busy && Cfg("initiative") && !Cfg("paused")) {
 				RE::Actor* best = nullptr;
 				float bestAff = 39.0f;
 				for (auto a : NearbyActors(2500.0f)) {
 					Rel* r = FindRel(a->GetFormID());
-					if (!r || r->heartbroken || now - r->lastWorry < 0.5 || r->aff <= bestAff || !ActorFree(a)) continue;
+					if (!r || !r->initAllowed || r->heartbroken || now - r->lastWorry < 0.5 || r->aff <= bestAff || !ActorFree(a)) continue;
 					best = a; bestAff = r->aff;
 				}
 				if (best) { GetRel(best).lastWorry = now; Fire("worry", best); }

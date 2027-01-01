@@ -57,6 +57,7 @@ Function RealmDeed(string asDeed) Global Native               ; (1.2.7) Realmfor
 string Function SkyrimNetJson(Actor akActor) Global Native                 ; (1.2.7) SkyrimNet decorator data
 bool Function SkyrimNetCan(Actor akActor, string asAction) Global Native   ; (1.2.7) may SkyrimNet's AI choose this?
 bool Function SkyrimNetDo(Actor akActor, string asAction) Global Native    ; (1.2.7) ... then through Heartbound
+bool Function OpenSleepMenu() Global Native    ; (1.4) Skyrim's own sleep menu (real sleep: level up, Rested, survival mods)
 Function OpenTalk(Actor akActor) Global Native
 Function HoldStarted(Actor akActor) Global Native
 Function HoldEnded(Actor akActor) Global Native

@@ -214,6 +214,17 @@ namespace
 	RE::BSFixedString PSkyrimNetJson(SFT*, RE::Actor* a) { return SkyrimNetJson(a).c_str(); }
 	bool PSkyrimNetCan(SFT*, RE::Actor* a, RE::BSFixedString act) { return AI::SkyrimNetAction(a, Low(act), false); }
 	bool PSkyrimNetDo(SFT*, RE::Actor* a, RE::BSFixedString act) { return AI::SkyrimNetAction(a, Low(act), true); }
+	// (1.4) Nexus: falling asleep together only moved the clock - no level up, no Rested, Survival Mode and Sunhelm counted
+	// the hours as awake (hungry, thirsty and tired afterwards). Now it is Skyrim's own sleep: its sleep menu, as if you had
+	// lain down in a bed (no owner check - {his} bed or an inn bed {he} rented). Skyrim refuses in combat, with enemies near.
+	bool POpenSleepMenu(SFT*)
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		if (!p || !p->CanSleepWait(nullptr)) { spdlog::info("sleep together: Skyrim does not let you rest now"); return false; }
+		SKSE::GetTaskInterface()->AddUITask([] { RE::SleepWaitMenu::ToggleOpenMenu(true); });
+		spdlog::info("sleep together: Skyrim's sleep menu opened");
+		return true;
+	}
 	void POpenPerson(SFT*, RE::Actor* a) { if (a) UI::OpenPerson(a); }
 	void POpenTalk(SFT*, RE::Actor* a) { if (a) UI::OpenTalk(a); }
 	void PHoldStarted(SFT*, RE::Actor* a) { if (a) { g_holdId = a->GetFormID(); g_holdSince = std::chrono::steady_clock::now(); } }
@@ -520,6 +531,7 @@ namespace
 		vm->RegisterFunction("RealmDeed", S, PRealmDeed);
 		vm->RegisterFunction("SkyrimNetCan", S, PSkyrimNetCan);
 		vm->RegisterFunction("SkyrimNetDo", S, PSkyrimNetDo);
+		vm->RegisterFunction("OpenSleepMenu", S, POpenSleepMenu);
 		vm->RegisterFunction("OpenTalk", S, POpenTalk);
 		vm->RegisterFunction("HoldStarted", S, PHoldStarted);
 		vm->RegisterFunction("HoldEnded", S, PHoldEnded);

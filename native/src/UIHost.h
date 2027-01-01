@@ -76,6 +76,8 @@ namespace HB::UI
 			return id;
 		}
 
+		bool AnyFocus() const { return pr ? pr->HasAnyActiveFocus() : false; }
+		bool HasFocus(View v) const { return pr ? pr->HasFocus(v) : true; }   // (1.4) Magelight reports a lost focus itself
 		bool IsValid(View v) const { return pr ? pr->IsValid(v) : (ml && v && ml->IsViewValid(v)); }
 		void Show(View v) const { if (pr) pr->Show(v); else if (ml) ml->ShowView(v, true); }
 		void Hide(View v) const { if (pr) pr->Hide(v); else if (ml) ml->ShowView(v, false); }

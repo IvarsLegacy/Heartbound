@@ -947,7 +947,7 @@ namespace HB::UI
 				return { "{n} has been waiting for you", home ? pick({ "There you are. Come in – quickly and quietly.", "I was afraid you wouldn't come." }) : pick({ "There you are… come, no one can see us here.", "I thought you weren't coming." }),
 					"Be with {him}", "Just talk and kiss", "Not after all" };
 			}
-			if (act == "sleep_after") return { "Fall asleep together?", pick({ "Stay with me tonight.", "Let's just lie here like this…" }), "Until morning", "Eight hours", "Get up" };
+			if (act == "sleep_after") return { "Fall asleep together?", pick({ "Stay with me tonight.", "Let's just lie here like this…" }), "Fall asleep together", "Just lie here a while", "Get up" };
 			if (act == "sleep_cuddle") return { "Sleep side by side?", pick({ "Come, let's sleep.", "I'm tired… and I want to wake up next to you." }), "Fall asleep together", "More...", "Get up" };
 			(void)r;
 			return { "{n}", "", "Yes", "Later", "No" };
@@ -1089,6 +1089,17 @@ namespace HB::UI
 		return json;
 	}
 	// (1.4) self-test of the camera zoom after our menu: 0 third person, 1 zoom 0.6, 2 open (dialogue camera), 3 close, 4 read, 5/6 legacy off/on
+	// (1.4) self-test: another view takes the focus from our open menu (as another mod's menu on the same key did)
+	std::string FocusTest(int step)
+	{
+		if (!prisma) return "no host";
+		if (step == 1 && prisma->IsValid(promptView)) { prisma->Show(promptView); prisma->Focus(promptView, false); }
+		if (step == 2 && prisma->IsValid(promptView)) { prisma->Unfocus(promptView); prisma->Hide(promptView); }
+		auto cm = RE::ControlMap::GetSingleton();
+		return std::format("menu {} focus {} prompt focus {} activate {} any focus {}", static_cast<bool>(menuOpen), prisma->HasFocus(menuView), prisma->HasFocus(promptView),
+			cm ? cm->IsActivateControlsEnabled() : false, prisma->AnyFocus());
+	}
+
 	std::string CamTest(RE::Actor* a, int step)
 	{
 		auto cam = RE::PlayerCamera::GetSingleton();
@@ -1225,6 +1236,28 @@ namespace HB::UI
 			// the quick dialogue keeps the world running, like Skyrim's dialogue; (1.2.8) the H menu too if the player wants it
 			prisma->Focus(menuView, !talkSession && Cfg("menuPause"));
 		});
+		// (1.4) Nexus: another mod's menu on the same key opened together with ours and took the focus (Prisma UI focuses
+		// one view at a time). When it closed, our menu stayed on screen without the focus - no key reached it, the game
+		// had to be killed. Now: our menu open but no longer focused (and no question of ours in front) = someone else
+		// took over, so ours closes and gives everything back. Magelight reports this itself (OnFocusLost).
+		static std::atomic<int> focusGen{ 0 };
+		const int my = ++focusGen;
+		std::thread([my] {
+			auto lost = std::make_shared<std::atomic<int>>(0);
+			std::this_thread::sleep_for(std::chrono::milliseconds(700));
+			for (int i = 0; i < 100000 && focusGen == my && menuOpen; ++i) {
+				SKSE::GetTaskInterface()->AddUITask([my, lost] {
+					if (focusGen != my || !menuOpen || !prisma || prisma->IsMagelight() || !prisma->IsValid(menuView)) return;
+					if (promptOpen || prisma->HasFocus(menuView)) { *lost = 0; return; }
+					if (++*lost >= 2) {
+						*lost = 0;
+						spdlog::info("menu closed: another menu took the focus");
+						DoClose();
+					}
+				});
+				std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			}
+		}).detach();
 	}
 
 	void OpenMain()

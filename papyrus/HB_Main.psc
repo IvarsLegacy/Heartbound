@@ -93,6 +93,9 @@ EndFunction
 Actor ourPartner
 ObjectReference ourFurn
 bool sleptInBed   ; (1.2.5) set in OnSleepStart
+Actor sleepWith   ; (1.4) asleep together through Skyrim's sleep menu: the night is with {him}
+float lastSleepStart = -1.0   ; (1.4) game time of the last sleep
+float lastSleepEnd = -1.0     ; (1.4) and when you woke up
 bool povMode = false
 bool meetSex = false
 
@@ -613,6 +616,7 @@ Event OnHBPrompt(string asEvent, string asArg, float afNum, Form akSender)
 		return
 	endif
 	Actor npc = akSender as Actor
+	HB_Core.TestReport("prompt answer " + asArg)
 	FinishInitiative(npc, StringUtil.Substring(asArg, 0, p), StringUtil.Substring(asArg, p + 1))
 	ReleaseHold(npc, "answered")
 	if npc && npc != holdNpc && ourThread < 0 && !OActor.IsInOStim(npc)
@@ -724,7 +728,8 @@ Function FinishInitiative(Actor npc, string act, string ans)
 		if ans == "a"
 			SleepTogether(npc, true)
 		elseif ans == "x"
-			SleepTogether(npc, false)
+			StartScene(npc, "cuddle", ourFurn)   ; (1.4) "just lie here a while": cuddling in the bed, then {he} asks again
+			return
 		endif
 	elseif act == "meet_arrived"
 		if ans == "a"
@@ -1301,6 +1306,54 @@ bool Function SceneBegan(Actor npc)
 	return false
 EndFunction
 
+; (1.4) user: in a kiss scene the player kept the helmet on (tender scenes undress nothing). Helmets and hoods come off for
+; the kiss - the player's and {his} - and go back on when the scene ends
+Armor[] helmSaved
+Actor[] helmWho
+
+Function HelmetsOff(Actor npc)
+	helmSaved = new Armor[4]
+	helmWho = new Actor[4]
+	Keyword helmet = Game.GetForm(0x6C0EE) as Keyword   ; ArmorHelmet
+	Keyword hood = Game.GetForm(0x10CD11) as Keyword     ; ClothingHead
+	Actor[] who = new Actor[2]
+	who[0] = player
+	who[1] = npc
+	int n = 0
+	int w = 0
+	while w < 2
+		int m = 1
+		while m <= 2   ; slot 30 (head), slot 31 (hair: hoods)
+			Armor ar = who[w].GetWornForm(m) as Armor
+			; (1.4) the same helmet in slots 30 and 31 counts once per person - but both may wear the same kind
+			if ar && !(n > 0 && helmSaved[n - 1] == ar && helmWho[n - 1] == who[w]) && ((helmet && ar.HasKeyword(helmet)) || (hood && ar.HasKeyword(hood)))
+				helmSaved[n] = ar
+				helmWho[n] = who[w]
+				who[w].UnequipItem(ar, false, true)
+				n += 1
+			endif
+			m += 1
+		endwhile
+		w += 1
+	endwhile
+	HB_Core.TestReport("kiss: " + n + " helmet(s) off")
+EndFunction
+
+Function HelmetsOn()
+	if !helmSaved
+		return
+	endif
+	int i = 0
+	while i < helmSaved.Length
+		if helmSaved[i] && helmWho[i] && helmWho[i].GetItemCount(helmSaved[i]) > 0
+			helmWho[i].EquipItem(helmSaved[i], false, true)
+		endif
+		i += 1
+	endwhile
+	helmSaved = None
+	helmWho = None
+EndFunction
+
 Function StartScene(Actor npc, string kind, ObjectReference furn)
 	; (1.2.6) never start a scene inside a menu (inventory, map ...): OStim building a scene under a paused menu froze the game
 	int menuWait = 0
@@ -1342,6 +1395,7 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 	acts[0] = player
 	acts[1] = npc
 	int b
+	bool letOStim = false   ; (1.4) OStim's own furniture choice (its MCM: use furniture + select furniture)
 	if kind == "kiss" || kind == "hug" || kind == "embrace" || kind == "hands" || kind == "carry"
 		string s = MyScene(kind)   ; the player's own choice first (Settings > Choose scenes)
 		if s == "" && kind != "hug" && (kind != "kiss" || Utility.RandomInt(0, 1) == 0)
@@ -1366,6 +1420,9 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		b = OThreadBuilder.Create(acts)
 		OThreadBuilder.SetStartingAnimation(b, s)
 		OThreadBuilder.NoUndressing(b)
+		if kind == "kiss"
+			HelmetsOff(npc)   ; (1.4) user: a helmet stayed on for the kiss - it comes off, and back on afterwards
+		endif
 		OThreadBuilder.NoFurniture(b)
 		OThreadBuilder.NoAutoMode(b)   ; tender stays tender: no drifting into other scenes
 		OThreadBuilder.NoPlayerControl(b)   ; (1.2.7) Nexus: OStim's navigation led from a hug or kiss on into sex scenes
@@ -1448,7 +1505,16 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		OThreadBuilder.SetDuration(b, 45.0)
 	else
 		if !furn
-			furn = ChooseFurniture(npc)
+			; (1.4) Nexus: "I don't get to choose the place like usual - it defaults to the nearest bed or wall". With OStim's
+			; furniture selection on, OStim asks the player as with its own scenes; otherwise Heartbound picks as before
+			GlobalVariable useF = Game.GetFormFromFile(0xDA6, "OStim.esp") as GlobalVariable   ; OStimUseFurniture
+			GlobalVariable selFurn = Game.GetFormFromFile(0xDA7, "OStim.esp") as GlobalVariable   ; OStimSelectFurniture
+			if useF && selFurn && useF.GetValue() != 0.0 && selFurn.GetValue() != 0.0
+				letOStim = true
+				HB_Core.TestReport("scene sex: OStim's furniture selection is on - OStim asks where")
+			else
+				furn = ChooseFurniture(npc)
+			endif
 		endif
 		; (1.2.5) OStim only starts on furniture it has a start animation for, with these two: no such animation in the
 		; player's packs (a chair, a wall, a bench ...) and the scene silently failed ("no starting animation found")
@@ -1459,7 +1525,7 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		b = OThreadBuilder.Create(acts)
 		if furn
 			OThreadBuilder.SetFurniture(b, furn)
-		else
+		elseif !letOStim
 			OThreadBuilder.NoFurniture(b)
 		endif
 		; who leads (1.1): their page, the setting for two women, a Commanding nature - otherwise OStim decides
@@ -1503,7 +1569,7 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		b = OThreadBuilder.Create(acts)
 		if furn
 			OThreadBuilder.SetFurniture(b, furn)
-		else
+		elseif !letOStim
 			OThreadBuilder.NoFurniture(b)
 		endif
 		OThreadBuilder.SetMetadataCSV(b, "herzensband,hb_" + kind)
@@ -1531,7 +1597,12 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		endif
 		HB_Core.TestReport("scene sex second try: thread " + ourThread)
 	endif
+	if letOStim && ourThread >= 0 && furn == None
+		ourFurn = OThread.GetFurniture(ourThread)   ; where the player chose: a bed there asks "fall asleep together?" afterwards
+		HB_Core.TestReport("scene sex: OStim chose " + ourFurn)
+	endif
 	if ourThread < 0
+		HelmetsOn()
 		ourKind = ""
 		tenderScene = ""
 		RestoreOStim()
@@ -1840,6 +1911,7 @@ Event OnOStimEnd(string asEvent, string asJson, float afThread, Form akSender)
 		return
 	endif
 	HB_Core.TestReport("ostim thread end, our kind '" + ourKind + "'")
+	HelmetsOn()
 	VirginityCheck(afThread as int == ourThread && ourKind == "sex" && ourPartner != None)   ; (1.2.4) before Linger: {his} words come from there
 	RestoreOStim()
 	HB_Core.EndSceneCamera()
@@ -2207,8 +2279,18 @@ Function OnPlayerFurniture(ObjectReference f)
 		HB_Core.SetBusy(false)
 		return
 	endif
+	float lay = Utility.GetCurrentGameTime()
 	Utility.Wait(Utility.RandomFloat(3.0, 7.0))
 	if !InFurniture(player)
+		HB_Core.SetBusy(false)
+		return
+	endif
+	; (1.4) Nexus: "when I wake up, my lover always asks me if I want to sleep". Sleep in Bed and similar mods open the sleep
+	; menu as you lie down - the wait above only ran out after you had slept. Slept (or waited) since lying down, or woke
+	; up less than an hour ago: nobody asks to join you now
+	float since = (Utility.GetCurrentGameTime() - lay) * 24.0
+	if since > 0.5 || (lastSleepEnd >= 0.0 && (Utility.GetCurrentGameTime() - lastSleepEnd) * 24.0 < 1.0)
+		HB_Core.TestReport("bed: you slept since lying down (" + since + " h) - nobody asks to join you")
 		HB_Core.SetBusy(false)
 		return
 	endif
@@ -2239,39 +2321,25 @@ Function OnPlayerFurniture(ObjectReference f)
 	HB_Core.SetBusy(false)
 EndFunction
 
+; (1.4) Nexus: falling asleep together only faded out and moved the clock - no level up, no Rested, and Survival Mode or
+; Sunhelm counted the night as awake (starving, thirsty and tired at once). Now it is Skyrim's own sleep: its sleep menu
+; opens (you pick the hours), and OnSleepStop makes it the night together with {him}
 Function SleepTogether(Actor npc, bool untilMorning)
-	ImageSpaceModifier fade = Game.GetForm(0xF756D) as ImageSpaceModifier
-	ImageSpaceModifier hold = Game.GetForm(0xF756E) as ImageSpaceModifier
-	ImageSpaceModifier back = Game.GetForm(0xF756F) as ImageSpaceModifier
-	GlobalVariable gameHour = Game.GetForm(0x38) as GlobalVariable
-	fade.Apply()
-	Utility.Wait(2.2)
-	fade.PopTo(hold)
-	float h = gameHour.GetValue()
-	float add = 8.0
-	if untilMorning
-		add = 31.0 - h
-		if add > 24.0
-			add -= 24.0
-		endif
-		if add < 3.0
-			add = 3.0
-		endif
+	HB_Core.TestReport("sleep together with " + npc.GetDisplayName())
+	sleepWith = npc
+	float t0 = Utility.GetCurrentGameTime()
+	if !HB_Core.OpenSleepMenu()
+		sleepWith = None   ; Skyrim says why (enemies near, in combat ...)
+		npc.ClearLookAt()
+		HB_Core.SetBusy(false)
+		return
 	endif
-	gameHour.SetValue(h + add)
-	player.RestoreActorValue("Health", 10000.0)
-	player.RestoreActorValue("Magicka", 10000.0)
-	player.RestoreActorValue("Stamina", 10000.0)
-	Spell comfort = Game.GetForm(0xCDA1D) as Spell
-	if comfort
-		comfort.Cast(player, player)
+	Utility.Wait(0.5)   ; game time: runs on only once the sleep menu is closed again
+	bool slept = lastSleepStart >= t0
+	HB_Core.TestReport("sleep together: menu closed, slept " + slept)
+	if !slept && sleepWith == npc   ; the menu was closed without sleeping: nothing happened
+		sleepWith = None
 	endif
-	HB_Core.SceneEnded(npc, "night")
-	Utility.Wait(1.5)
-	hold.PopTo(back)
-	Utility.Wait(1.0)
-	HB_Core.Note(npc, "lovers_comfort")
-	HB_Core.Say(npc, "morning")
 	npc.ClearLookAt()
 	HB_Core.SetBusy(false)
 EndFunction
@@ -2279,12 +2347,29 @@ EndFunction
 Event OnSleepStart(float afSleepStartTime, float afDesiredSleepEndTime)
 	; (1.2.5) remember whether you lay in bed when you fell asleep: Sleep in Bed SKSE gets you up when you wake
 	sleptInBed = InFurniture(player)
+	lastSleepStart = Utility.GetCurrentGameTime()
 EndEvent
 
 Event OnSleepStop(bool abInterrupted)
+	lastSleepEnd = Utility.GetCurrentGameTime()
 	bool inBed = sleptInBed || InFurniture(player)
 	sleptInBed = false
 	if HB_Core.IsOff()   ; (1.1) prepared for removal
+		return
+	endif
+	; (1.4) asleep together through Heartbound's question: Skyrim's own sleep, the night is with {him}
+	Actor together = sleepWith
+	sleepWith = None
+	if together
+		if together.GetDistance(player) < 1500.0
+			Spell comfort0 = Game.GetForm(0xCDA1D) as Spell
+			if comfort0
+				comfort0.Cast(player, player)
+			endif
+			HB_Core.SceneEnded(together, "night")
+			HB_Core.Note(together, "lovers_comfort")
+			HB_Core.Say(together, "morning")
+		endif
 		return
 	endif
 	; normal sleep (wait menu in bed with Go To Bed or Sleep in Bed): a partner close by makes it a night together
@@ -2547,6 +2632,30 @@ EndFunction
 
 Event OnHBTest(string asEvent, string asArg, float afNum, Form akSender)
 	Actor npc = akSender as Actor
+	if asArg == "helmet"   ; (1.4) self-test: an iron helmet on the player and on {him}
+		Armor h = Game.GetForm(0x12E4D) as Armor
+		player.AddItem(h, 1, true)
+		player.EquipItem(h, false, true)
+		if npc
+			npc.AddItem(h, 1, true)
+			npc.EquipItem(h, false, true)
+		endif
+		Utility.Wait(1.5)
+		Rep("helmet on: player " + player.GetWornForm(0x1) + " / " + player.GetWornForm(0x2) + " | npc " + npc.GetWornForm(0x1) + " / " + npc.GetWornForm(0x2))
+		return
+	endif
+	if asArg == "helmet_check"
+		Rep("helmet now: player " + player.GetWornForm(0x1) + " / " + player.GetWornForm(0x2) + " | npc " + npc.GetWornForm(0x1) + " / " + npc.GetWornForm(0x2))
+		return
+	endif
+	if asArg == "stop_ostim"   ; (1.4) self-test: end a scene another mod started
+		int t = OActor.GetThreadID(player)
+		Rep("stop ostim: player thread " + t)
+		if t >= 0
+			OThread.Stop(t)
+		endif
+		return
+	endif
 	Rep("script alive, DLL version " + HB_Core.GetVersion() + ", meet quest " + (meetQ != None) + ", gift alias " + (giftAlias != None))
 	Rep("interior " + player.IsInInterior() + ", location " + player.GetCurrentLocation())
 	Rep("furniture: doublebed " + RefInfo(OFurniture.FindFurnitureOfType("doublebed", player, 4000.0, 0.0)) + " | bed " + RefInfo(OFurniture.FindFurnitureOfType("bed", player, 4000.0, 0.0)) + " | wall " + RefInfo(OFurniture.FindFurnitureOfType("wall", player, 6000.0, 0.0)) + " | bench " + RefInfo(OFurniture.FindFurnitureOfType("bench", player, 4000.0, 0.0)))

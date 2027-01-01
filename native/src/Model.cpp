@@ -2732,7 +2732,7 @@ namespace HB
 		if (ans == "b" && act != "guilt_trip") r.lastDeclined = now;
 		if (ans == "b") {   // (1.2.8) saying no to someone is not easy either
 			static const std::unordered_map<std::string_view, float> no = { { "kiss", 2 }, { "hug", 2 }, { "hands", 2 }, { "embrace", 2 },
-				{ "carry", 2 }, { "sex", 2 }, { "bed_join", 2 }, { "strip", 2 }, { "proposition", 3 }, { "date_invite", 3 }, { "admire_approach", 3 },
+				{ "carry", 2 }, { "sex", 2 }, { "strip", 2 }, { "proposition", 3 }, { "date_invite", 3 }, { "admire_approach", 3 },
 				{ "claim", 4 }, { "npc_propose", 5 }, { "confess", 5 }, { "fr_npc_offer", 2 }, { "fr_plus_ask", 2 } };
 			if (auto s = no.find(act); s != no.end()) RejectStress(a, r, s->second, true);
 		}
@@ -2823,7 +2823,10 @@ namespace HB
 				Quote(a, l, 2);
 				Face(a, t.pers == kBold || t.pers == kPlayful ? "happy" : "sad", 5);
 			}
-		} else if (act == "kiss" || act == "hug" || act == "hands" || act == "embrace" || act == "carry" || act == "sex" || act == "bed_join" || act == "reunion") {
+		} else if (act == "bed_join") {
+			// (1.4) Nexus: "Not tonight" when {he} wants to join you in bed is no rejection - no points lost, no sulking
+			if (ans == "b") { Quote(a, Pick(std::vector<const char*>{ "Alright. Sleep well.", "Another night, then.", "Mm. Rest, then." }), 0); Face(a, "smile", 3); }
+		} else if (act == "kiss" || act == "hug" || act == "hands" || act == "embrace" || act == "carry" || act == "sex" || act == "reunion") {
 			if (ans == "b") {
 				const float hurt = act == "sex" ? 3.0f : 2.0f;
 				Add(r.aff, -hurt); Add(r.desire, -4); r.lastHurt = now; r.lastRejected = now;

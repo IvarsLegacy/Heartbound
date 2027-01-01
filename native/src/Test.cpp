@@ -50,6 +50,18 @@ namespace HB
 			auto check = [&](bool ok, const std::string& what) { spdlog::info("TEST {} {}", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; };
 			spdlog::info("TEST ===== Heartbound self-test start =====");
 			RE::FormID nearest = 0;
+			if (withScene == 11 || withScene == 12) {   // main game: wait until the save is really loaded and people stand around
+				for (int i = 0; i < 420; ++i) {
+					bool ready = false;
+					Main([&] {
+						auto ui = RE::UI::GetSingleton(); auto p = RE::PlayerCharacter::GetSingleton();
+						ready = ui && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME) && p && p->Is3DLoaded() && !AI::NearbyActors(3000.0f).empty();
+					});
+					if (ready) break;
+					Sleep(1.0);
+				}
+				Sleep(15.0);
+			}
 			Main([&] {
 				std::scoped_lock l(Lock());
 				check(UI::Ready(), "UI views: " + UI::ViewState());
@@ -165,6 +177,136 @@ namespace HB
 					Main([&] { std::scoped_lock l(Lock()); for (size_t i = 0; i < two.size(); ++i) if (Rel* r = rel(two[i])) *r = saved[i]; });
 				}
 				spdlog::info("TEST ===== Heartbound self-test end (banter) - {} failed =====", fails);
+				spdlog::default_logger()->flush();
+				running = false;
+				return;
+			}
+			if (withScene == 10 || withScene == 11 || withScene == 12) {   // (1.4) Nexus: sleeping together was no real sleep; another menu took the focus and ours hung
+				const RE::FormID who = nearest;
+				check(who != 0, "sleep: someone nearby");
+				if (withScene != 12) {   // 12: only kiss + OStim (main game)
+				auto spells = [] {
+					auto p = RE::PlayerCharacter::GetSingleton();
+					std::string s;
+					for (auto [id, n] : { std::pair{ 0xFB981u, "Rested" }, std::pair{ 0xFB984u, "WellRested" }, std::pair{ 0xCDA1Du, "comfort" } })
+						if (auto sp = RE::TESForm::LookupByID<RE::SpellItem>(id); sp && p->HasSpell(sp)) s += std::string(n) + " ";
+					return s.empty() ? std::string("none") : s;
+				};
+				Main([&] { SendEvent("HB_Test", "", 0, RE::TESForm::LookupByID<RE::Actor>(who)); });   // is Papyrus there?
+				Sleep(5.0);
+				std::string s0, menu;
+				float h0 = 0, h1 = 0;
+				Main([&] {
+					for (auto id : { 0xFB981u, 0xFB984u }) if (auto sp = RE::TESForm::LookupByID<RE::SpellItem>(id)) RE::PlayerCharacter::GetSingleton()->RemoveSpell(sp);   // a fresh start (never saved)
+					s0 = spells();
+					h0 = RE::Calendar::GetSingleton()->GetHoursPassed();
+					if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) SendEvent("HB_Prompt", "sleep_after:a", 0, a);   // "Fall asleep together" as if answered
+				});
+				Sleep(4.0);
+				Main([&] {
+					auto ui = RE::UI::GetSingleton();
+					auto m = ui ? ui->GetMenu<RE::SleepWaitMenu>() : nullptr;
+					menu = std::format("open {} sleeping {}", ui && ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME), m ? m->GetRuntimeData().isSleeping : false);
+				});
+				spdlog::info("TEST sleep menu: {} | spells before: {}", menu, s0);
+				check(menu == "open true sleeping true", "sleep: Skyrim's sleep menu opens in sleep mode (" + menu + ")");
+				// the runner presses Enter now (one hour, as a player would), then the game sleeps
+				for (int i = 0; i < 60; ++i) {
+					Sleep(1.0);
+					bool open = true;
+					Main([&] { auto ui = RE::UI::GetSingleton(); open = ui && ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME); });
+					if (!open && i > 2) break;
+				}
+				Sleep(5.0);
+				std::string s1;
+				Main([&] { s1 = spells(); h1 = RE::Calendar::GetSingleton()->GetHoursPassed(); });
+				spdlog::info("TEST sleep after: slept {:.2f} h | spells after: {}", h1 - h0, s1);
+				Main([&] {   // what the player has now (other mods, e.g. Sunhelm, may give their own rest instead of Skyrim's)
+					auto p = RE::PlayerCharacter::GetSingleton();
+					std::string sp, ef;
+					for (auto s : p->GetActorRuntimeData().addedSpells) if (s) sp += std::string(s->GetName()) + "; ";
+					if (auto l = p->AsMagicTarget()->GetActiveEffectList()) for (auto e : *l) if (e && e->GetBaseObject()) ef += std::string(e->GetBaseObject()->GetName()) + "; ";
+					spdlog::info("TEST sleep player spells: {}", sp);
+					spdlog::info("TEST sleep player effects: {}", ef);
+				});
+				check(h1 - h0 > 0.5f, std::format("sleep: time passed ({:.2f} h)", h1 - h0));
+				check(s1.find("Rested") != std::string::npos, "sleep: Skyrim gave Rested / Well Rested - a real sleep (" + s1 + ")");
+
+				}
+				if (withScene != 12) {
+				const bool magelight = UI::ViewState().find("ui=magelight") != std::string::npos;
+				if (magelight) spdlog::info("TEST focus: skipped - Magelight UI reports a lost focus itself (the Prisma watchdog is for Prisma UI)");
+				else {
+				// another view takes the focus from our menu (like another mod's menu on the same key)
+				Main([&] { UI::OpenMain(); });
+				Sleep(2.0);
+				std::string f0, f1, f2;
+				Main([&] { f0 = UI::FocusTest(0); });
+				Main([&] { f1 = UI::FocusTest(1); });
+				Sleep(2.5);
+				Main([&] { f2 = UI::FocusTest(0); UI::FocusTest(2); });
+				Sleep(1.5);
+				std::string f3;
+				Main([&] { f3 = UI::FocusTest(0); });
+				spdlog::info("TEST focus: open {} | other view takes it {} | 2.5 s later {} | other closed {}", f0, f1, f2, f3);
+				check(f0.starts_with("menu true focus true"), "focus: our menu open and focused (" + f0 + ")");
+				check(f2.starts_with("menu false"), "focus: our menu closed itself when another view took the focus (" + f2 + ")");
+				check(f3.starts_with("menu false") && f3.find("activate true") != std::string::npos, "focus: everything given back after (" + f3 + ")");
+				}
+				}
+				Main([&] { if (UI::MenuOpen()) UI::CloseMenu(); });
+				Sleep(1.0);
+				if (withScene == 11 || withScene == 12) {   // main game (Vortex test profile): a kiss with a helmet on, then OStim's furniture choice
+					auto dh = RE::TESDataHandler::GetSingleton();
+					auto head = [] {
+						auto p = RE::PlayerCharacter::GetSingleton();
+						auto ar = p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kHead);
+						if (!ar) ar = p->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kHair);
+						return ar ? std::string(ar->GetName()) : std::string("nothing");
+					};
+					std::string h0, h1, h2;
+					Main([&] { SendEvent("HB_Test", "stop_ostim", 0, nullptr); });
+					Sleep(6.0);
+					Main([&] {
+						if (auto helm = RE::TESForm::LookupByID<RE::TESObjectARMO>(0x12E4D)) {   // Iron Helmet
+							auto p = RE::PlayerCharacter::GetSingleton();
+							p->AddObjectToContainer(helm, nullptr, 1, nullptr);
+							RE::ActorEquipManager::GetSingleton()->EquipObject(p, helm, nullptr, 1, nullptr, false, true, false, true);
+						}
+						SendEvent("HB_Test", "helmet", 0, RE::TESForm::LookupByID<RE::Actor>(who));   // Papyrus EquipItem too (player and {him})
+					});
+					Sleep(3.0);
+					for (int i = 0; i < 10 && h0.empty(); ++i) { Sleep(0.5); Main([&] { if (head() != "nothing") h0 = head(); }); }
+					spdlog::info("TEST kiss helmet: worn after equip: {}", h0.empty() ? "nothing" : h0);
+					Sleep(1.0);
+					Main([&] { h0 = head(); if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) SendEvent("HB_Prompt", "kiss:a", 0, a); });
+					Sleep(13.0);   // walk over (about 5 s), then the kiss runs
+					Main([&] { h1 = head(); SendEvent("HB_Test", "helmet_check", 0, RE::TESForm::LookupByID<RE::Actor>(who)); });
+					Sleep(30.0);
+					Main([&] { h2 = head(); SendEvent("HB_Test", "helmet_check", 0, RE::TESForm::LookupByID<RE::Actor>(who)); });
+					spdlog::info("TEST kiss helmet: before {} | in the scene {} | after {}", h0, h1, h2);
+					check(h0 != "nothing", "kiss: the player wears a helmet before (" + h0 + ")");
+					check(h1 == "nothing", "kiss: helmet off during the kiss (" + h1 + ")");
+					check(h2 == h0, "kiss: helmet back on after (" + h2 + ")");
+					Main([&] { SendEvent("HB_Test", "stop_ostim", 0, nullptr); });
+					Sleep(6.0);
+					// OStim's furniture selection: on for this run (never saved), Heartbound must let OStim ask
+					float use = -1, sel = -1;
+					Main([&] {
+						auto u = dh->LookupForm<RE::TESGlobal>(0xDA6, "OStim.esp");
+						auto s = dh->LookupForm<RE::TESGlobal>(0xDA7, "OStim.esp");
+						use = u ? u->value : -1; sel = s ? s->value : -1;
+						spdlog::info("TEST ostim furniture: yours use {} select {} - both on for this test", use, sel);
+						if (u) u->value = 1; if (s) s->value = 1;
+						if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) SendEvent("HB_Prompt", "sex:a", 0, a);
+					});
+					Sleep(6.0);
+					std::string box;
+					Main([&] { auto ui = RE::UI::GetSingleton(); box = "none"; if (ui) for (auto& [name, m] : ui->menuMap) if (m.menu && ui->IsMenuOpen(name) && (name == RE::MessageBoxMenu::MENU_NAME || std::string(name.c_str()).find("List") != std::string::npos || std::string(name.c_str()).find("Wheel") != std::string::npos || std::string(name.c_str()).find("CustomMenu") != std::string::npos)) box = std::string("open (") + name.c_str() + ")"; });
+					spdlog::info("TEST ostim furniture box: {}", box);
+					check(box.starts_with("open"), "ostim: OStim asks where (message box " + box + ")");
+				}
+				spdlog::info("TEST ===== Heartbound self-test end (nexus fixes) - {} failed =====", fails);
 				spdlog::default_logger()->flush();
 				running = false;
 				return;
