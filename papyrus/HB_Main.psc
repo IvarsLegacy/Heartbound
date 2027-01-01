@@ -1621,9 +1621,17 @@ Function StartScene(Actor npc, string kind, ObjectReference furn)
 		endif
 	endif
 	; Heartbound leads intimate scenes itself: OStim's auto mode, no picking by hand
-	if kind == "sex" && HB_Core.GetSetting("sexAuto")
+	; (1.5) "by nature and mood": the partner decides whether {he} takes over - or leaves the controls to you
+	int autoSet = HB_Core.GetSetting("sexAuto") as int
+	if kind == "sex" && autoSet > 0
 		Utility.Wait(1.0)
-		OThread.StartAutoMode(ourThread)
+		if autoSet == 1 || HB_Core.GetStat(npc, "autolead") >= 1.0
+			OThread.StartAutoMode(ourThread)
+			HB_Core.TestReport("scene lead: partner takes over (auto mode " + OThread.IsInAutoMode(ourThread) + ")")
+		else
+			OThread.StopAutoMode(ourThread)
+			HB_Core.TestReport("scene lead: you lead (auto mode " + OThread.IsInAutoMode(ourThread) + ")")
+		endif
 	endif
 EndFunction
 

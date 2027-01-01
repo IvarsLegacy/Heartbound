@@ -81,6 +81,12 @@ namespace
 		if (k == "attraction") return Attraction(a);
 		if (k == "charm") return Charm();
 		if (k == "leads") return static_cast<float>(LeadsScene(a));   // (1.1) 1 they lead, 0 you, -1 OStim decides
+		if (k == "autolead") {   // (1.5) rolled once per scene: 1 the partner drives it (OStim auto mode)
+			std::string why;
+			const bool on = AutoLeads(a, &why);
+			spdlog::info("scene lead: {} {} ({})", Name(a), on ? "takes over - OStim auto mode" : "leaves it to you", why);
+			return on ? 1.0f : 0.0f;
+		}
 		// (1.2.5) the character, also for someone Heartbound has not met yet
 		if (k == "libido") return static_cast<float>(GetTraits(a).libido);
 		if (k == "pers") return static_cast<float>(GetTraits(a).pers);

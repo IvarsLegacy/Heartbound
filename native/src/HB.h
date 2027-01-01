@@ -459,6 +459,7 @@ namespace HB
 	const char* StageName(int stage, bool female);
 	const char* PersName(int pers);
 	int LeadsScene(RE::Actor* a);   // 1 they lead, 0 you lead, -1 OStim decides
+	bool AutoLeads(RE::Actor* a, std::string* why = nullptr);   // (1.5) the partner drives this scene (OStim auto mode)
 	bool TakesLead(RE::Actor* a);   // Commanding (or set to lead on their page)
 	void LoadVoicePacks();                                    // SKSE/Plugins/Herzensband/Voices/*.json
 	// (1.2.5) other mods bring their own people and places

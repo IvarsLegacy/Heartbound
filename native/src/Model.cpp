@@ -89,7 +89,7 @@ namespace HB
 			{ "talkCode", "MCM", "Quick dialogue key (any)", "Set in the Mod Configuration Menu.", 0, 0, 281, 1, {} },
 			{ "difficulty", "Controls", "Difficulty", "How easily hearts are won.", 1, 0, 2, 1, { "Easy", "Normal", "Hard" } },
 			{ "showChances", "Controls", "Show success chances", "Shows the estimated chance in percent in the menu.", 1, 0, 1, 1, {} },
-			{ "sexAuto", "Display", "Intimate scenes run by themselves", "Heartbound leads (OStim auto mode). Off: you choose positions yourself.", 1, 0, 1, 1, { "Off", "On" }, "" },
+			{ "sexAuto", "Display", "Intimate scenes run by themselves", "OStim's automatic mode picks positions and pace. Off: you choose yourself. By nature and mood: your partner decides - passionate, bold and commanding people take over often, shy and aloof ones leave it to you, and nobody wants to lead when hurt, jealous or unhappy.", 1, 0, 2, 1, { "Off", "On", "By nature and mood" }, "" },
 			{ "promptTimeout", "Controls", "Time to answer requests", "After this, a request counts as “Not now”. 0 = waits until you answer.", 30, 0, 90, 5, {}, " s" },
 			// Attraction
 			{ "interest", "Attraction", "Who may take an interest in you", "Applies to flirts, admirers and relationships.", 0, 0, 4, 1,
@@ -946,6 +946,33 @@ namespace HB
 			return pers == kPassionate || pers == kPlayful || pers == kProud || pers == kBold || pers == kCommanding || pers == kDomineering ? 1 : 0;
 		}
 		return pers == kCommanding || pers == kDomineering ? 1 : -1;
+	}
+	bool AutoLeads(RE::Actor* a, std::string* why)
+	{
+		// (1.5) the partner leads the scene: OStim's automatic mode for this scene alone
+		const int mode = Cfg("sexAuto");   // 0 off, 1 always, 2 by nature and mood
+		auto say = [&](std::string s) { if (why) *why = std::move(s); };
+		if (!a || mode == 0) { say("off"); return false; }
+		if (mode == 1) { say("always"); return true; }
+		Rel* r = FindRel(a->GetFormID());
+		if (!r) { say("not met"); return false; }
+		if (r->jeal >= 50.0f || Now() - r->lastHurt < 0.5 || r->content < 40.0f) { say("hurt, jealous or unhappy - leaves it to you"); return false; }
+		float c = 0.3f;
+		switch (GetTraits(a).pers) {
+		case kCommanding: case kDomineering: c = 0.85f; break;
+		case kBold: case kPassionate: c = 0.6f; break;
+		case kPlayful: case kProud: case kInfatuated: c = 0.4f; break;
+		case kRomantic: case kDevoted: case kFickle: c = 0.3f; break;
+		case kClingy: case kGuilt: c = 0.2f; break;
+		case kShy: case kAloof: c = 0.1f; break;
+		default: break;
+		}
+		c += std::clamp((r->desire - 50.0f) / 200.0f, -0.15f, 0.25f);   // longing makes bold
+		if (LeadsScene(a) == 1) c += 0.15f;
+		c = std::clamp(c, 0.05f, 0.95f);
+		const float roll = Rand01();
+		say(std::format("nature {} desire {:.0f} chance {:.2f} roll {:.2f}", GetTraits(a).pers, r->desire, c, roll));
+		return roll < c;
 	}
 	const char* CatName(int c) { return c >= 0 && c < kCatCount ? kCatNames[c] : "Other"; }
 

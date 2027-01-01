@@ -50,7 +50,7 @@ namespace HB
 			auto check = [&](bool ok, const std::string& what) { spdlog::info("TEST {} {}", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; };
 			spdlog::info("TEST ===== Heartbound self-test start =====");
 			RE::FormID nearest = 0;
-			if (withScene == 11 || withScene == 12) {   // main game: wait until the save is really loaded and people stand around
+			if (withScene == 11 || withScene == 12 || withScene == 13) {   // main game: wait until the save is really loaded and people stand around
 				for (int i = 0; i < 420; ++i) {
 					bool ready = false;
 					Main([&] {
@@ -180,6 +180,41 @@ namespace HB
 				spdlog::default_logger()->flush();
 				running = false;
 				return;
+			}
+			if (withScene == 13) {   // (1.5) the partner leads the scene by nature and mood (main game, OStim)
+				const RE::FormID who = nearest;
+				check(who != 0, "lead: someone nearby");
+				const int old = Cfg("sexAuto");
+				float use = -1, sel = -1;
+				auto dh = RE::TESDataHandler::GetSingleton();
+				Main([&] {
+					SetCfg("sexAuto", 2);
+					std::scoped_lock l(Lock());
+					for (auto a : AI::NearbyActors(3000.0f)) {
+						if (!FindRel(a->GetFormID())) continue;
+						int on = 0; std::string why;
+						for (int i = 0; i < 40; ++i) if (AutoLeads(a, &why)) ++on;
+						spdlog::info("TEST lead: {} nature {} - takes over {} of 40 ({})", Name(a), GetTraits(a).pers, on, why);
+					}
+					auto u = dh->LookupForm<RE::TESGlobal>(0xDA6, "OStim.esp");
+					auto s = dh->LookupForm<RE::TESGlobal>(0xDA7, "OStim.esp");
+					use = u ? u->value : -1; sel = s ? s->value : -1;
+					if (s) s->value = 0;   // no furniture question in this test (put back below)
+					SendEvent("HB_Test", "stop_ostim", 0, nullptr);
+				});
+				check(Cfg("sexAuto") == 2, "lead: setting by nature and mood");
+				Sleep(6.0);
+				Main([&] { if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) SendEvent("HB_Prompt", "sex:a", 0, a); });
+				Sleep(25.0);   // walk over, scene starts, the lead is decided
+				Main([&] { SendEvent("HB_Test", "stop_ostim", 0, nullptr); });
+				Sleep(6.0);
+				Main([&] {
+					SetCfg("sexAuto", old);
+					if (auto s = dh->LookupForm<RE::TESGlobal>(0xDA7, "OStim.esp"); s && sel >= 0) s->value = sel;
+				});
+				check(Cfg("sexAuto") == old, "lead: your setting put back (" + std::to_string(old) + ")");
+				spdlog::info("TEST lead: done (the scene's lead lines above: DLL 'scene lead:' and Papyrus 'scene lead:')");
+				spdlog::info("TEST ===== Heartbound self-test end (lead) - {} failed =====", fails);
 			}
 			if (withScene == 10 || withScene == 11 || withScene == 12) {   // (1.4) Nexus: sleeping together was no real sleep; another menu took the focus and ours hung
 				const RE::FormID who = nearest;
