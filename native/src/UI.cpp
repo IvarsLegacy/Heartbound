@@ -585,7 +585,9 @@ namespace HB::UI
 		bool talkActed = false;
 		bool activateHoldFired = false;   // the long press opened our dialogue
 		std::chrono::steady_clock::time_point talkOpenedAt{};   // (1.1) when the quick dialogue opened
-		RE::FormID talkReopen = 0;                               // (1.1) Skyrim's dialogue slipped in: open ours again once it is gone
+		RE::FormID talkReopen = 0;
+		std::chrono::steady_clock::time_point menuClosedAt{};   // (1.4) when our menu last closed (a pick, B)
+		RE::FormID menuClosedWith = 0;                          // and with whom                               // (1.1) Skyrim's dialogue slipped in: open ours again once it is gone
 		bool activateNeedsPress = false;  // after our menu closed: only a fresh press of Activate counts again
 		std::chrono::steady_clock::time_point activateDownAt{};   // (1.2.6) our own clock for the press: Skyrim's HeldDuration can run on from the press before
 
@@ -719,6 +721,8 @@ namespace HB::UI
 		void DoClose()
 		{
 			menuOpen = false;
+			menuClosedAt = std::chrono::steady_clock::now();
+			menuClosedWith = talkHeld ? talkHeld : person;
 			BlockActivate(false);   // back after 0.6 s - the A that closed the menu is long released by then
 			activateHoldFired = false;
 			activateNeedsPress = true;
@@ -1168,6 +1172,44 @@ namespace HB::UI
 		}).detach();
 	}
 
+	// (1.4, Nexus) with a controller, the A that picks "Chat", "Compliment", "Flirt" could open Skyrim's own dialogue
+	// with the same person a moment later (seen in a big load order). That dialogue opened while our lock still held
+	// the menus and fighting - the give-back came while it was open, and when it closed the game put back the controls
+	// as they were when it opened: Tab, the inventory, magic, drawing the weapon gone until "enableplayercontrols".
+	// So, as after an OStim scene: what we held (or gave back just before) comes back once that dialogue is gone.
+	bool testPadLocks = false;
+	static constexpr bool kMenuFix = true;   // (1.4) false only to see the old behaviour in the self-test
+	static std::vector<RE::ControlMap::UEFlag> g_lockedAtMenu;
+	void MenuControls(bool opened)
+	{
+		if (!kMenuFix) return;
+		if (opened) {
+			g_lockedAtMenu = g_locked;
+			if (std::chrono::steady_clock::now() - g_lastGivenAt < std::chrono::seconds(4))
+				for (auto f : g_lastGiven)
+					if (std::find(g_lockedAtMenu.begin(), g_lockedAtMenu.end(), f) == g_lockedAtMenu.end()) g_lockedAtMenu.push_back(f);
+			if (!g_lockedAtMenu.empty()) spdlog::info("skyrim dialogue opened while Heartbound held {} control(s) - they come back after it", g_lockedAtMenu.size());
+			return;
+		}
+		if (g_lockedAtMenu.empty()) return;
+		auto want = std::make_shared<std::vector<RE::ControlMap::UEFlag>>(std::move(g_lockedAtMenu));
+		g_lockedAtMenu.clear();
+		std::thread([want] {
+			for (int ms : { 300, 900 }) {   // the game restores them as the menu goes; look twice
+				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+				SKSE::GetTaskInterface()->AddTask([want] {
+					auto cm = RE::ControlMap::GetSingleton();
+					auto ui = RE::UI::GetSingleton();
+					if (!cm || promptOpen || menuOpen || inScene || (ui && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME))) return;
+					int n = 0;
+					for (auto f : *want)
+						if (!cm->AreControlsEnabled(f) && std::find(g_locked.begin(), g_locked.end(), f) == g_locked.end()) { cm->ToggleControls(f, true, false); ++n; }
+					if (n) spdlog::info("controls back after skyrim's dialogue: {} (menus {}, fighting {})", n, cm->AreControlsEnabled(RE::ControlMap::UEFlag::kMainFour), cm->IsFightingControlsEnabled());
+				});
+			}
+		}).detach();
+	}
+
 	// while our question is open, Activate belongs to it; given back a moment after (the button is still down when it closes)
 	void BlockActivate(bool block)
 	{
@@ -1181,7 +1223,7 @@ namespace HB::UI
 			auto cm = RE::ControlMap::GetSingleton();
 			if (!cm) return;
 			std::vector<RE::ControlMap::UEFlag> want{ RE::ControlMap::UEFlag::kActivate };
-			if (auto idm = RE::BSInputDeviceManager::GetSingleton(); idm && idm->IsGamepadEnabled()) {
+			if (auto idm = RE::BSInputDeviceManager::GetSingleton(); testPadLocks || idm && idm->IsGamepadEnabled()) {
 				want.push_back(RE::ControlMap::UEFlag::kMainFour);
 				want.push_back(RE::ControlMap::UEFlag::kFighting);
 			}
@@ -1307,6 +1349,14 @@ namespace HB::UI
 	bool SkyrimDialogueOpened(RE::Actor* a)
 	{
 		const auto since = std::chrono::duration<double>(std::chrono::steady_clock::now() - talkOpenedAt).count();
+		// (1.4) the A that picked in our menu went on to Skyrim: its dialogue with the same person, right after - closed
+		const auto sinceClose = std::chrono::duration<double>(std::chrono::steady_clock::now() - menuClosedAt).count();
+		if (kMenuFix && a && !menuOpen && sinceClose < 0.8 && a->GetFormID() == menuClosedWith) {
+			spdlog::warn("skyrim dialogue opened with {} {:.2f} s after a pick in our menu - the A slipped through, closing it", Name(a), sinceClose);
+			menuClosedAt = {};
+			if (auto q = RE::UIMessageQueue::GetSingleton()) q->AddMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+			return true;
+		}
 		if (!a || since > 1.5 || a->GetFormID() != talkHeld && a->GetFormID() != person) return false;
 		spdlog::warn("skyrim dialogue opened with {} {:.2f} s after the quick dialogue - the Activate release slipped through, closing it", Name(a), since);
 		talkReopen = a->GetFormID();

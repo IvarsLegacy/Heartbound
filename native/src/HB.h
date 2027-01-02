@@ -586,7 +586,9 @@ namespace HB
 		void FrameScene(RE::Actor* npc);
 		float FreeRoom(RE::Actor* npc);   // smallest free distance around the two of you (12 directions, knee and hip height), max 200
 		void EndSceneCamera();
+		extern bool testPadLocks;   // (1.4) self-test: lock as with a controller (menus, fighting too)
 		void BlockActivate(bool block);   // (1.3.1) for the self-test
+		void MenuControls(bool opened);   // (1.4) the same for Skyrim's dialogue opening right after our menu
 		void SceneControls(bool started);   // (1.2.6) what our menu still held when a scene began comes back after it
 		void LangChanged();   // (1.2.7) language switched while playing: redraw an open menu
 		void CloseForInterruption(const char* why);   // (1.2.2) Skyrim dialogue / scene took over: our menu or question closes

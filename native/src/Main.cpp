@@ -653,7 +653,8 @@ namespace
 					if (ev->menuName == m && UI::PromptOpen()) { UI::CloseForInterruption((std::string(m) + " opened").c_str()); break; }
 			if (ev && !ev->opening) UI::GameMenuClosed();
 			if (!ev || ev->menuName != RE::DialogueMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
-			if (!ev->opening) { UI::SkyrimDialogueClosed(); return RE::BSEventNotifyControl::kContinue; }
+			if (!ev->opening) { UI::MenuControls(false); UI::SkyrimDialogueClosed(); return RE::BSEventNotifyControl::kContinue; }
+			UI::MenuControls(true);   // (1.4) before anything: what our menu held comes back after this dialogue
 			try {
 				auto mtm = RE::MenuTopicManager::GetSingleton();
 				auto ref = mtm ? mtm->speaker.get() : nullptr;
@@ -748,7 +749,7 @@ using namespace std::literals;
 // one DLL for SE 1.5.97 and AE 1.6.x: all game addresses come from the Address Library (no fixed offsets),
 // version-dependent structs go through CommonLibSSE-NG's runtime accessors. VR is not supported (Prisma UI/OStim).
 SKSEPluginInfo(
-	.Version = { 1, 4, 0, 0 },
+	.Version = { 1, 4, 1, 0 },
 	.Name = "HerzensbandCore"sv,
 	.Author = "LencevioX"sv,
 	.SupportEmail = ""sv,

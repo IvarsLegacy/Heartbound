@@ -228,6 +228,46 @@ namespace HB
 				Main([&] { if (fc && old >= 0) fc->value = old; if (sel && oldSel >= 0) sel->value = oldSel; for (auto& [g, v] : asks) g->value = v; });
 				spdlog::info("TEST ===== Heartbound self-test end (ostim cam) - {} failed =====", fails);
 			}
+			if (withScene == 16) {   // (1.4, Nexus) controller: a pick in our menu, then Skyrim's own dialogue with the same person - menus and fighting must come back
+				const RE::FormID who = nearest;
+				check(who != 0, "menu lock: someone nearby");
+				using F = RE::ControlMap::UEFlag;
+				auto free3 = [&](const char* what) {
+					bool act = false, menus = false, fight = false, dlg = true;
+					Main([&] {
+						auto cm = RE::ControlMap::GetSingleton();
+						act = cm->IsActivateControlsEnabled(); menus = cm->AreControlsEnabled(F::kMainFour); fight = cm->IsFightingControlsEnabled();
+						dlg = RE::UI::GetSingleton()->IsMenuOpen(RE::DialogueMenu::MENU_NAME);
+					});
+					spdlog::info("TEST menu lock {}: activate {} menus {} fighting {} skyrim dialogue {}", what, act, menus, fight, dlg);
+					return act && menus && fight && !dlg;
+				};
+				auto talkVanilla = [&] { Main([&] { if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) a->ActivateRef(RE::PlayerCharacter::GetSingleton(), 0, nullptr, 0, false); }); };
+				auto hideVanilla = [&] { Main([] { if (auto q = RE::UIMessageQueue::GetSingleton()) q->AddMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr); }); };
+				UI::testPadLocks = true;
+				check(free3("before"), "menu lock: all free before");
+				// 1) the reported way: quick dialogue, "Compliment", the A goes on and opens Skyrim's dialogue 0.15 s later
+				Main([&] { if (auto a = RE::TESForm::LookupByID<RE::Actor>(who)) UI::OpenTalk(a); });
+				Sleep(2.5);
+				Main([] { UI::DebugCommand("act:compliment"); });
+				Sleep(0.15);
+				talkVanilla();
+				Sleep(5.0);
+				check(free3("after a pick + slipped A"), "menu lock: menus, fighting, activate free after a pick and Skyrim's dialogue");
+				hideVanilla(); Sleep(3.0);
+				// 2) Skyrim's dialogue opens while our lock holds, our give-back comes while it is open, then it closes
+				Main([] { UI::BlockActivate(true); });
+				talkVanilla();
+				Sleep(0.3);
+				Main([] { UI::BlockActivate(false); });
+				Sleep(2.5);
+				hideVanilla();
+				Sleep(3.0);
+				check(free3("after skyrim's dialogue closed"), "menu lock: all free after Skyrim's dialogue that opened during our lock");
+				UI::testPadLocks = false;
+				Main([] { auto cm = RE::ControlMap::GetSingleton(); for (auto f : { F::kActivate, F::kMainFour, F::kFighting }) if (!cm->AreControlsEnabled(f)) cm->ToggleControls(f, true, false); });
+				spdlog::info("TEST ===== Heartbound self-test end (menu lock) - {} failed =====", fails);
+			}
 			if (withScene == 14) {   // (1.4, Nexus) a date: you wait at the meeting place, she is stuck elsewhere - she is brought over; if she still does not come, it is not your fault
 				RE::FormID who = 0; Rel keep{}; bool had = false; RE::FormID door = 0;
 				Main([&] {
